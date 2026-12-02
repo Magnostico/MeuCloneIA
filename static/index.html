@@ -1,0 +1,2204 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Clone Digital do Magno</title>
+  <style>
+    :root {
+      --bg: #080b11;
+      --panel: #111622;
+      --panel-2: #182032;
+      --border: rgba(255, 255, 255, 0.09);
+      --text: #eef2ff;
+      --muted: #93a1bf;
+      --accent: #5b8cff;
+      --accent-2: #8b5cf6;
+      --danger: #ff5470;
+      --success: #2dd4bf;
+      --warn: #fbbf24;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      background:
+        radial-gradient(900px 500px at 12% -10%, rgba(91, 140, 255, 0.16), transparent 60%),
+        radial-gradient(750px 450px at 88% 0%, rgba(139, 92, 246, 0.14), transparent 55%),
+        var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 13px 22px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(8, 11, 17, 0.84);
+      backdrop-filter: blur(14px);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 11px;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      display: grid;
+      place-items: center;
+      font-size: 19px;
+      box-shadow: 0 6px 20px rgba(91, 140, 255, 0.32);
+    }
+
+    .brand h1 { font-size: 1.04rem; font-weight: 700; letter-spacing: -0.01em; }
+    .brand small { display: block; color: var(--muted); font-size: 0.76rem; }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 11px;
+      border-radius: 999px;
+      font-size: 0.77rem;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+    .dot.ok { background: var(--success); box-shadow: 0 0 8px var(--success); }
+    .dot.warn { background: var(--warn); box-shadow: 0 0 8px var(--warn); }
+
+    select.audience-select {
+      width: auto;
+      padding: 6px 10px;
+      border-radius: 10px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      background: var(--panel-2);
+      border: 1px solid rgba(91, 140, 255, 0.35);
+      color: var(--text);
+      cursor: pointer;
+    }
+
+    button {
+      font-family: inherit;
+      cursor: pointer;
+      border: none;
+      color: var(--text);
+      transition: transform 0.12s ease, background 0.15s ease, opacity 0.15s ease;
+    }
+    button:active { transform: scale(0.97); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .btn {
+      padding: 7px 12px;
+      border-radius: 10px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      font-size: 0.82rem;
+      font-weight: 500;
+    }
+    .btn:hover:not(:disabled) { background: #222d45; }
+
+    .btn-primary {
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      border: none;
+      color: #fff;
+      font-weight: 600;
+    }
+    .btn-primary:hover:not(:disabled) { filter: brightness(1.08); }
+
+    .btn-call-active {
+      background: rgba(45, 212, 191, 0.18) !important;
+      border: 1px solid rgba(45, 212, 191, 0.55) !important;
+      color: #5eead4 !important;
+    }
+
+    .btn-danger {
+      background: rgba(255, 84, 112, 0.16);
+      border: 1px solid rgba(255, 84, 112, 0.38);
+      color: #ff9bb0;
+    }
+
+    .alert-banner {
+      display: none;
+      margin: 12px auto 0;
+      max-width: 1180px;
+      width: calc(100% - 32px);
+      padding: 12px 16px;
+      border-radius: 14px;
+      background: rgba(251, 191, 36, 0.1);
+      border: 1px solid rgba(251, 191, 36, 0.35);
+      color: #fde68a;
+      font-size: 0.86rem;
+      line-height: 1.45;
+    }
+    .alert-banner.visible { display: block; }
+    .alert-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+
+    /* Workspace Layout: Avatar Stage + Chat Workspace */
+    .workspace {
+      flex: 1;
+      max-width: 1180px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 16px;
+      display: grid;
+      grid-template-columns: 310px 1fr;
+      gap: 16px;
+      min-height: 0;
+    }
+
+    @media (max-width: 880px) {
+      .workspace { grid-template-columns: 1fr; }
+    }
+
+    /* Avatar Stage Card */
+    .avatar-card {
+      background: linear-gradient(180deg, rgba(24, 32, 50, 0.82), rgba(17, 22, 34, 0.92));
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 20px 16px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .avatar-stage-wrap {
+      position: relative;
+      width: 230px;
+      height: 230px;
+      display: grid;
+      place-items: center;
+      margin-top: 6px;
+    }
+
+    canvas#avatarHalo {
+      position: absolute;
+      inset: 0;
+      width: 230px;
+      height: 230px;
+      pointer-events: none;
+    }
+
+    .avatar-portrait {
+      width: 158px;
+      height: 158px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 30%, #273554, #111726);
+      border: 2px solid rgba(91, 140, 255, 0.45);
+      overflow: hidden;
+      display: grid;
+      place-items: center;
+      position: relative;
+      z-index: 2;
+      box-shadow: 0 12px 34px rgba(0, 0, 0, 0.55);
+      transition: transform 0.08s ease-out, border-color 0.2s ease;
+    }
+
+    .avatar-portrait img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: none;
+    }
+
+    .avatar-fallback {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      color: #c7d2fe;
+      user-select: none;
+    }
+    .avatar-fallback .initials {
+      font-size: 2.5rem;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      background: linear-gradient(135deg, #93c5fd, #c4b5fd);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .avatar-state-badge {
+      padding: 5px 13px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .avatar-state-badge.speaking {
+      background: rgba(91, 140, 255, 0.18);
+      border-color: rgba(91, 140, 255, 0.55);
+      color: #bfdbfe;
+    }
+    .avatar-state-badge.listening {
+      background: rgba(255, 84, 112, 0.18);
+      border-color: rgba(255, 84, 112, 0.5);
+      color: #fecdd3;
+    }
+    .avatar-state-badge.thinking {
+      background: rgba(139, 92, 246, 0.2);
+      border-color: rgba(139, 92, 246, 0.55);
+      color: #ddd6fe;
+    }
+
+    .avatar-info {
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .avatar-info h2 { font-size: 1rem; font-weight: 700; }
+    .avatar-info p { font-size: 0.78rem; color: var(--muted); line-height: 1.4; }
+
+    .avatar-UploadRow {
+      display: flex;
+      gap: 8px;
+      width: 100%;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+
+    /* Right Column: Chat + Controls */
+    .chat-column {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      min-height: 0;
+    }
+
+    .chat-box {
+      flex: 1;
+      min-height: 310px;
+      max-height: calc(100vh - 335px);
+      overflow-y: auto;
+      padding: 16px;
+      border-radius: 20px;
+      background: rgba(17, 22, 34, 0.76);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .empty-state {
+      margin: auto;
+      text-align: center;
+      max-width: 460px;
+      color: var(--muted);
+      padding: 24px 12px;
+    }
+    .empty-state h2 { color: var(--text); font-size: 1.12rem; margin-bottom: 8px; }
+    .empty-state p { font-size: 0.88rem; line-height: 1.52; }
+
+    .msg {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-width: 86%;
+      padding: 12px 15px;
+      border-radius: 16px;
+      line-height: 1.48;
+      font-size: 0.94rem;
+      animation: fadeUp 0.18s ease;
+    }
+
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(5px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .msg.user {
+      align-self: flex-end;
+      background: linear-gradient(135deg, rgba(91, 140, 255, 0.24), rgba(139, 92, 246, 0.22));
+      border: 1px solid rgba(91, 140, 255, 0.35);
+      border-bottom-right-radius: 4px;
+    }
+
+    .msg.bot {
+      align-self: flex-start;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-bottom-left-radius: 4px;
+    }
+
+    .msg.error {
+      align-self: stretch;
+      max-width: 100%;
+      background: rgba(255, 84, 112, 0.12);
+      border: 1px solid rgba(255, 84, 112, 0.35);
+      color: #ffb3be;
+      font-size: 0.86rem;
+    }
+
+    .msg-label {
+      font-size: 0.73rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+    }
+
+    .memory-toast {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 4px;
+      padding: 4px 10px;
+      border-radius: 8px;
+      background: rgba(45, 212, 191, 0.12);
+      border: 1px solid rgba(45, 212, 191, 0.32);
+      color: #5eead4;
+      font-size: 0.76rem;
+    }
+
+    .msg-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: 0.74rem;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+
+    .msg audio { width: 100%; min-width: 230px; height: 34px; margin-top: 4px; }
+    .download-link { color: var(--accent); text-decoration: none; font-weight: 600; }
+    .download-link:hover { text-decoration: underline; }
+
+    /* Controls Panel */
+    .controls-panel {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 15px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .mode-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .segmented {
+      display: inline-flex;
+      background: var(--bg);
+      padding: 3px;
+      border-radius: 11px;
+      border: 1px solid var(--border);
+      gap: 3px;
+    }
+    .segmented button {
+      padding: 6px 11px;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 0.8rem;
+      font-weight: 600;
+    }
+    .segmented button.active {
+      background: var(--panel-2);
+      color: var(--text);
+    }
+
+    .mic-stage {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 9px;
+    }
+
+    .mic-wrap {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+
+    .mic-btn {
+      width: 70px;
+      height: 70px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      color: #fff;
+      font-size: 27px;
+      display: grid;
+      place-items: center;
+      box-shadow: 0 10px 28px rgba(91, 140, 255, 0.36);
+    }
+
+    .mic-btn.recording {
+      background: linear-gradient(135deg, #ff4d6d, #e11d48);
+      animation: pulse 1.3s infinite;
+    }
+
+    .mic-btn.busy { background: #293348; box-shadow: none; }
+
+    @keyframes pulse {
+      0% { box-shadow: 0 0 0 0 rgba(255, 77, 109, 0.65); }
+      70% { box-shadow: 0 0 0 16px rgba(255, 77, 109, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(255, 77, 109, 0); }
+    }
+
+    canvas#visualizer {
+      width: 210px;
+      height: 40px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--border);
+    }
+
+    .status-line {
+      font-size: 0.84rem;
+      color: var(--muted);
+      text-align: center;
+      min-height: 19px;
+    }
+    .status-line strong { color: var(--text); }
+
+    .text-row {
+      display: flex;
+      gap: 8px;
+      border-top: 1px solid var(--border);
+      padding-top: 11px;
+    }
+
+    input[type="text"], input[type="password"], textarea, select {
+      width: 100%;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 9px 12px;
+      font-family: inherit;
+      font-size: 0.88rem;
+      outline: none;
+    }
+    input:focus, textarea:focus, select:focus { border-color: var(--accent); }
+
+    /* Modals */
+    .modal-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.74);
+      backdrop-filter: blur(6px);
+      z-index: 50;
+      place-items: center;
+      padding: 16px;
+    }
+    .modal-backdrop.open { display: grid; }
+
+    .modal {
+      width: 100%;
+      max-width: 580px;
+      max-height: 90vh;
+      overflow-y: auto;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 13px;
+    }
+
+    .modal-header { display: flex; align-items: center; justify-content: space-between; }
+    .modal-header h3 { font-size: 1.03rem; }
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    .field label { font-size: 0.79rem; color: var(--muted); font-weight: 600; }
+    .field small { font-size: 0.75rem; color: var(--muted); line-height: 1.4; }
+    .modal-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+
+    .step-card {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .step-card blockquote {
+      background: rgba(91, 140, 255, 0.1);
+      border-left: 3px solid var(--accent);
+      padding: 8px 10px;
+      border-radius: 6px;
+      font-size: 0.86rem;
+    }
+    .row-gap { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="brand-icon">🧬</div>
+      <div>
+        <h1>Clone Digital do Magno</h1>
+        <small>Voz Clonada • Memória Viva • Streaming Rápido</small>
+      </div>
+    </div>
+    <div class="header-actions">
+      <select id="audienceSelect" class="audience-select" title="Define para quem o clone está respondendo e filtra dados privados automaticamente">
+        <option value="owner">👑 Falando comigo (Dono / Aprende fatos)</option>
+        <option value="friends">🤝 Respondendo Amigos & Família</option>
+        <option value="public">💼 Respondendo Profissional / Público</option>
+      </select>
+      <div class="pill" id="voicePill">
+        <span class="dot" id="voiceDot"></span>
+        <span id="voicePillText">Carregando...</span>
+      </div>
+      <button class="btn" id="btnOpenWhatsApp" style="border-color:rgba(45,212,191,0.45);background:rgba(45,212,191,0.12);color:#5eead4;font-weight:600;">
+        📱 WhatsApp <span id="waBadgeText">(Conectar)</span>
+      </button>
+      <button class="btn" id="btnOpenMemory">🧠 Memória & DNA (<span id="memCount">1</span>)</button>
+      <button class="btn" id="btnOpenClone">🎙️ Clonar Voz</button>
+      <button class="btn" id="btnOpenSettings">⚙️</button>
+      <button class="btn" id="btnReset" title="Limpar conversa atual">🗑️</button>
+    </div>
+  </header>
+
+  <div class="alert-banner" id="voiceAlert">
+    <div id="voiceAlertText"></div>
+    <div class="alert-actions">
+      <button class="btn btn-primary" id="btnAlertSettings">🔑 Configurar API Key / Voice ID</button>
+      <button class="btn" id="btnAlertClone">🎙️ Clonar Voz</button>
+    </div>
+  </div>
+
+  <div class="workspace">
+    <!-- Left Column: Live Reactive Avatar Stage -->
+    <aside class="avatar-card">
+      <div class="avatar-state-badge" id="avatarBadge">🟢 Clone Pronto</div>
+
+      <div class="avatar-stage-wrap">
+        <canvas id="avatarHalo" width="230" height="230"></canvas>
+        <div class="avatar-portrait" id="avatarPortrait">
+          <img id="avatarImg" alt="Foto do Magno" />
+          <div class="avatar-fallback" id="avatarFallback">
+            <span class="initials">M</span>
+            <small style="font-size:0.7rem;color:var(--muted);">Clone Digital</small>
+          </div>
+        </div>
+      </div>
+
+      <div class="avatar-info">
+        <h2>Magno (Clone Digital)</h2>
+        <p id="audienceDesc">Modo Dono ativo: acesso total ao dossiê e aprendizado automático de novos fatos.</p>
+      </div>
+
+      <div class="avatar-UploadRow">
+        <button class="btn" id="btnAvatarWhatsApp" style="font-size:0.78rem;border-color:rgba(45,212,191,0.5);background:rgba(45,212,191,0.14);color:#5eead4;font-weight:600;">
+          📱 Central WhatsApp
+        </button>
+        <label class="btn" style="cursor:pointer;font-size:0.78rem;">
+          📷 Subir Minha Foto
+          <input type="file" id="avatarInput" accept="image/*" style="display:none;" />
+        </label>
+        <button class="btn" id="btnStopSpeech" style="display:none;font-size:0.78rem;">⏹️ Cortar Fala</button>
+      </div>
+    </aside>
+
+    <!-- Right Column: Conversation + Controls -->
+    <div class="chat-column">
+      <section class="chat-box" id="chatBox">
+        <div class="empty-state" id="emptyState">
+          <h2>Clone Digital do Magno pronto!</h2>
+          <p>
+            Fale no microfone (ou ligue o <strong>📞 Modo Chamada Mãos-Livres</strong> para conversar sem clicar).
+            Ele se apresenta apenas como <strong>o clone digital do Magno</strong>, começa a falar a 1ª frase rapidamente
+            em streaming e protege seus dados conforme o público escolhido no topo.
+          </p>
+        </div>
+      </section>
+
+      <section class="controls-panel">
+        <div class="mode-row">
+          <div class="segmented">
+            <button id="modeChat" class="active">💬 Responder por mim</button>
+            <button id="modeEcho">🔁 Só Repetir minha fala</button>
+          </div>
+          <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;">
+            <button type="button" class="btn" id="btnHandsFree" title="Detecta quando você fala e envia sozinho ao pausar, como uma ligação!">
+              📞 Chamada Mãos-Livres: OFF
+            </button>
+            <label title="Trava sotaque carioca (RJ) e mantém o timbre original de peito sem entonação robótica ou paulista" style="display:flex;align-items:center;gap:5px;font-size:0.8rem;cursor:pointer;">
+              <input type="checkbox" id="pureTimbre" checked style="width:auto;" />
+              🏖️ Sotaque Carioca + Timbre Original
+            </label>
+            <label style="display:flex;align-items:center;gap:5px;font-size:0.8rem;color:var(--muted);cursor:pointer;">
+              <input type="checkbox" id="autoPlay" checked style="width:auto;" />
+              Auto-play
+            </label>
+          </div>
+        </div>
+
+        <div class="mic-stage">
+          <div class="mic-wrap">
+            <button class="mic-btn" id="micBtn" title="Clique para falar / parar (atalho: Espaço)">🎤</button>
+            <canvas id="visualizer" width="210" height="40"></canvas>
+            <button class="btn btn-danger" id="cancelRecBtn" style="display:none;">Cancelar</button>
+          </div>
+          <div class="status-line" id="statusLine">Pronto — clique em 🎤, aperte <strong>Espaço</strong> ou ative <strong>📞 Chamada Mãos-Livres</strong></div>
+        </div>
+
+        <form class="text-row" id="textForm">
+          <input type="text" id="textInput" placeholder="Ou digite aqui (ex: 'Quem é você?', 'Anota que comecei um projeto de avatar')..." autocomplete="off" />
+          <button type="submit" class="btn btn-primary" id="sendTextBtn">Enviar</button>
+        </form>
+      </section>
+    </div>
+  </div>
+
+  <!-- Modal Memória Viva & DNA de Fala -->
+  <div class="modal-backdrop" id="memoryModal">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>🧠 Cérebro do Clone: Memória Viva & DNA de Fala</h3>
+        <button class="btn" onclick="closeModal('memoryModal')">✕</button>
+      </div>
+
+      <div class="segmented" style="display:flex;width:100%;">
+        <button type="button" id="tabMemDocs" class="active" style="flex:1;">📚 Dossiê & Memórias Aprendidas</button>
+        <button type="button" id="tabMemDna" style="flex:1;">🗣️ DNA de Fala do Magno</button>
+      </div>
+
+      <div id="paneMemDocs" style="display:flex;flex-direction:column;gap:12px;">
+        <div id="memoryList" class="step-card" style="font-size:0.84rem;line-height:1.5;">Carregando...</div>
+
+        <div class="step-card">
+          <strong>⚡ Ensinar fato novo / recado rápido ao Clone:</strong>
+          <div class="row-gap">
+            <input type="text" id="manualMemoryInput" placeholder="Ex: Se perguntarem de reunião hoje, avisa que só consigo depois das 16h" style="flex:1;" />
+            <button type="button" class="btn btn-primary" id="btnAddManualMemory">Salvar</button>
+          </div>
+          <pre id="livingMemoriesBox" style="max-height:130px;overflow-y:auto;font-size:0.77rem;color:var(--muted);white-space:pre-wrap;background:var(--bg);padding:8px;border-radius:8px;"></pre>
+        </div>
+
+        <div class="row-gap">
+          <label class="btn btn-primary" style="cursor:pointer;">
+            📁 Subir Documento (.docx, .txt, .md)
+            <input type="file" id="fileKnowledge" accept=".docx,.txt,.md" style="display:none;" />
+          </label>
+          <button type="button" class="btn" id="btnReloadMemory">↻ Recarregar</button>
+          <span id="memoryStatus" style="font-size:0.8rem;color:var(--muted);"></span>
+        </div>
+      </div>
+
+      <div id="paneMemDna" style="display:none;flex-direction:column;gap:12px;">
+        <p style="font-size:0.83rem;color:var(--muted);line-height:1.45;">
+          Defina aqui os seus <strong>bordões, gírias, opiniões, humor e jeito real de se expressar</strong>. Isso molda como o clone pensa e constrói as frases ao responder por você:
+        </p>
+        <textarea id="dnaTextarea" rows="8"></textarea>
+        <div class="row-gap" style="justify-content:space-between;">
+          <span id="dnaStatus" style="font-size:0.8rem;color:#5eead4;"></span>
+          <button type="button" class="btn btn-primary" id="btnSaveDna">Salvar DNA de Fala</button>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn" onclick="closeModal('memoryModal')">Fechar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Configurações -->
+  <div class="modal-backdrop" id="settingsModal">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>⚙️ Configurações Técnicas</h3>
+        <button class="btn" onclick="closeModal('settingsModal')">✕</button>
+      </div>
+
+      <div class="field">
+        <label>Voice ID Ativo</label>
+        <input type="text" id="cfgVoiceId" placeholder="voice_seu_id_aqui" />
+      </div>
+
+      <div class="field">
+        <label>Selecionar voz na sua conta</label>
+        <div class="row-gap">
+          <select id="cfgVoiceSelect" style="flex:1;"><option value="">Carregando...</option></select>
+          <button type="button" class="btn" id="btnReloadVoices">↻</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <label>Gemini API Key (atual: <span id="cfgApiMasked">...</span>)</label>
+        <input type="password" id="cfgApiKey" placeholder="Deixe vazio para manter a atual" />
+      </div>
+
+      <div class="field">
+        <label>Estilo Vocal (usado quando 'Timbre Puro' está desmarcado)</label>
+        <input type="text" id="cfgStyle" />
+      </div>
+
+      <div class="field">
+        <label>Instrução Base do Sistema</label>
+        <textarea id="cfgSystem" rows="3"></textarea>
+      </div>
+
+      <div class="row-gap">
+        <div class="field" style="flex:1;">
+          <label>Modelo TTS</label>
+          <input type="text" id="cfgTtsModel" />
+        </div>
+        <div class="field" style="flex:1;">
+          <label>Temperatura TTS</label>
+          <input type="text" id="cfgTtsTemp" placeholder="0.7" />
+        </div>
+        <div class="field" style="flex:1;">
+          <label>Modelo Chat</label>
+          <input type="text" id="cfgChatModel" />
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn" onclick="closeModal('settingsModal')">Cancelar</button>
+        <button type="button" class="btn btn-primary" id="btnSaveSettings">Salvar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Clonar Voz -->
+  <div class="modal-backdrop" id="cloneModal">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>🎙️ Criar / Clonar Voz</h3>
+        <button class="btn" onclick="closeModal('cloneModal')">✕</button>
+      </div>
+
+      <div class="segmented" style="width:100%;display:flex;">
+        <button type="button" id="tabPaidClone" class="active" style="flex:1;">🧬 Clone Exato (Gravar ou Subir Áudio)</button>
+        <button type="button" id="tabFreeVoice" style="flex:1;">✨ Voz por Descrição</button>
+      </div>
+
+      <div class="field">
+        <label>Nome da nova voz</label>
+        <input type="text" id="cloneName" value="Clone Studio Magno" />
+      </div>
+
+      <div id="panePaidClone" style="display:flex;flex-direction:column;gap:12px;">
+        <p style="font-size:0.82rem;color:var(--muted);line-height:1.45;">
+          💡 Janela ideal: <strong>25 a 35 segundos</strong> de fala natural em português, gravada em quarto silencioso (preferencialmente no celular a ~15cm da boca).
+        </p>
+
+        <div class="step-card">
+          <strong>1. Consentimento — leia a frase oficial exata:</strong>
+          <blockquote>"Eu sou o proprietário desta voz e autorizo o Google a usá-la para criar um modelo de voz sintética."</blockquote>
+          <div class="row-gap">
+            <button type="button" class="btn btn-primary" id="btnRecConsent">🎤 Gravar</button>
+            <label class="btn" style="cursor:pointer;">📁 Subir<input type="file" id="fileConsent" accept="audio/*" style="display:none;" /></label>
+            <span id="consentStatus" style="font-size:0.8rem;color:var(--muted);">Não gravado</span>
+          </div>
+          <audio id="consentPreview" controls style="display:none;width:100%;height:32px;"></audio>
+        </div>
+
+        <div class="step-card">
+          <strong>2. Amostra da Voz (25–35s espontâneo em pt-BR)</strong>
+          <div class="row-gap">
+            <button type="button" class="btn btn-primary" id="btnRecSample">🎤 Gravar Puro</button>
+            <label class="btn" style="cursor:pointer;">📁 Enviar Arquivo<input type="file" id="fileSample" accept="audio/*" style="display:none;" /></label>
+            <span id="sampleStatus" style="font-size:0.8rem;color:var(--muted);">Não gravado</span>
+          </div>
+          <div id="trimBox" style="display:none;gap:8px;align-items:center;flex-wrap:wrap;font-size:0.79rem;color:var(--muted);">
+            <span>Recorte (s):</span>
+            <input type="text" id="trimStart" value="0" style="width:58px;padding:4px 7px;" />
+            <span>até</span>
+            <input type="text" id="trimEnd" value="32" style="width:58px;padding:4px 7px;" />
+            <button type="button" class="btn" id="btnApplyTrim">✂️ Recortar</button>
+          </div>
+          <audio id="samplePreview" controls style="display:none;width:100%;height:32px;"></audio>
+        </div>
+
+        <div id="cloneResult" style="font-size:0.85rem;"></div>
+        <div class="modal-footer">
+          <button type="button" class="btn" onclick="closeModal('cloneModal')">Fechar</button>
+          <button type="button" class="btn btn-primary" id="btnSubmitClone" disabled>🧬 Criar Clone</button>
+        </div>
+      </div>
+
+      <div id="paneFreeVoice" style="display:none;flex-direction:column;gap:12px;">
+        <div class="step-card">
+          <strong>Grave sua voz para análise de perfil (opcional)</strong>
+          <div class="row-gap">
+            <button type="button" class="btn btn-primary" id="btnRecFreeSample">🎤 Gravar</button>
+            <span id="freeSampleStatus" style="font-size:0.8rem;color:var(--muted);">Opcional</span>
+          </div>
+          <audio id="freeSamplePreview" controls style="display:none;width:100%;height:32px;"></audio>
+        </div>
+        <div class="field">
+          <label>Descrição da voz</label>
+          <input type="text" id="freeVoicePrompt" placeholder="Homem brasileiro de 38 anos, voz natural e clara" />
+        </div>
+        <div id="freeVoiceResult" style="font-size:0.85rem;"></div>
+        <audio id="createdVoicePreview" controls style="display:none;width:100%;height:34px;"></audio>
+        <div class="modal-footer">
+          <button type="button" class="btn" onclick="closeModal('cloneModal')">Fechar</button>
+          <button type="button" class="btn btn-primary" id="btnSubmitFreeVoice">✨ Gerar Voz</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Central WhatsApp -->
+  <div class="modal-backdrop" id="whatsappModal">
+    <div class="modal" style="max-width:650px;">
+      <div class="modal-header">
+        <h3>📱 Central WhatsApp — Secretária com a Voz do Magno</h3>
+        <button class="btn" onclick="closeModal('whatsappModal')">✕</button>
+      </div>
+
+      <div class="segmented" style="width:100%;display:flex;">
+        <button type="button" id="tabWaConn" class="active" style="flex:1;">🔗 Conexão & Auto-Resposta</button>
+        <button type="button" id="tabWaRecados" style="flex:1;">📬 Recados (<span id="waRecadosTabCount">0</span>)</button>
+        <button type="button" id="tabWaContacts" style="flex:1;">👥 Meus Contatos</button>
+      </div>
+
+      <!-- ABA 1: CONEXÃO + AUTO-ATENDIMENTO -->
+      <div id="paneWaConn" style="display:flex;flex-direction:column;gap:12px;">
+        <div class="step-card" id="waConnectionCard" style="align-items:center;text-align:center;">
+          <div id="waConnStatusText" style="font-size:0.9rem;font-weight:600;">Verificando ponte WhatsApp...</div>
+          <img id="waQrImage" alt="QR Code WhatsApp" style="display:none;width:230px;height:230px;border-radius:12px;background:#fff;padding:8px;margin:6px 0;" />
+          <small id="waQrHint" style="display:none;color:var(--muted);">
+            No seu celular: abra o <strong>WhatsApp ➔ Aparelhos Conectados ➔ Conectar um aparelho</strong> e aponte a câmera para este QR Code.
+          </small>
+          <div class="row-gap" style="justify-content:center;margin-top:4px;">
+            <button type="button" class="btn btn-primary" id="btnWaConnect">📲 Gerar QR Code / Conectar</button>
+            <button type="button" class="btn btn-danger" id="btnWaLogout" style="display:none;">Desconectar Aparelho</button>
+          </div>
+        </div>
+
+        <div class="step-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+            <div>
+              <strong>🤖 Auto-Atendimento em Áudio (Voz Clonada)</strong>
+              <div style="font-size:0.77rem;color:var(--muted);">
+                Responde com nota de voz real ("gravando áudio..."), avisa que vai falar com o Magno e anota recados (nunca responde em grupos!).
+              </div>
+            </div>
+            <label style="display:flex;align-items:center;gap:8px;font-weight:700;cursor:pointer;background:var(--bg);padding:8px 12px;border-radius:10px;border:1px solid var(--border);">
+              <input type="checkbox" id="waEnabled" style="width:auto;transform:scale(1.2);" />
+              <span id="waEnabledLabel" style="color:var(--warn);">PAUSADO</span>
+            </label>
+          </div>
+
+          <div class="field" style="margin-top:6px;">
+            <label>Quem o Clone deve responder quando estiver ATIVO?</label>
+            <select id="waFilterMode">
+              <option value="all_private">🌐 Todos os contatos privados (grupos e status são sempre ignorados)</option>
+              <option value="allowlist">🎯 Apenas os contatos marcados na aba "Contatos" (ótimo para testar antes)</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label>Motivo / Contexto atual do Magno</label>
+            <input type="text" id="waAwayNote" placeholder="O Magno não pode atender agora, mas eu aviso ele assim que possível." />
+          </div>
+
+          <label style="display:flex;align-items:center;gap:7px;font-size:0.82rem;color:var(--text);cursor:pointer;">
+            <input type="checkbox" id="waNotifySelf" checked style="width:auto;" />
+            📲 Me mandar um resumo escrito no meu próprio WhatsApp sempre que alguém deixar recado
+          </label>
+
+          <div class="row-gap" style="justify-content:flex-end;">
+            <span id="waSaveMsg" style="font-size:0.8rem;color:#5eead4;"></span>
+            <button type="button" class="btn btn-primary" id="btnWaSaveConfig">Salvar Regras do WhatsApp</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ABA 2: MURAL DE RECADOS -->
+      <div id="paneWaRecados" style="display:none;flex-direction:column;gap:10px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <small style="color:var(--muted);">Recados anotados automaticamente pelo seu clone no WhatsApp:</small>
+          <div class="row-gap">
+            <button type="button" class="btn" id="btnWaRefreshRecados">↻ Atualizar</button>
+            <button type="button" class="btn btn-danger" id="btnWaClearRecados">Limpar Recados</button>
+          </div>
+        </div>
+        <div id="waRecadosList" style="display:flex;flex-direction:column;gap:8px;max-height:360px;overflow-y:auto;">
+          <span style="color:var(--muted);font-size:0.85rem;">Nenhum recado recebido ainda.</span>
+        </div>
+      </div>
+
+      <!-- ABA 3: CONTATOS SINCRONIZADOS -->
+      <div id="paneWaContacts" style="display:none;flex-direction:column;gap:10px;">
+        <div class="step-card" style="background:rgba(45,212,191,0.08);border-color:rgba(45,212,191,0.3);">
+          <strong style="color:#5eead4;">🤖 100% Automático — você não precisa digitar nada!</strong>
+          <small style="color:var(--text);line-height:1.45;">
+            Assim que alguém te mandar mensagem no WhatsApp, <strong>a própria IA lê o nome desse contato aqui na lista</strong> e responde sozinha em áudio: cumprimenta pelo nome, se apresenta como o clone digital do Magno, avisa que vai falar com o Magno que a pessoa entrou em contato e diz que, se quiser adiantar algo, pode deixar a mensagem com ele!
+          </small>
+        </div>
+
+        <div class="step-card">
+          <div class="row-gap" style="justify-content:space-between;">
+            <strong>👥 Seus Contatos Sincronizados</strong>
+            <button type="button" class="btn" id="btnWaReloadContacts">↻ Atualizar Lista</button>
+          </div>
+          <input type="text" id="waContactSearch" placeholder="🔍 Buscar contato por nome ou número..." />
+          <small style="color:var(--muted);">No modo "Todos os contatos privados", todos já são atendidos automaticamente. As caixas abaixo servem apenas caso você escolha "Apenas contatos marcados".</small>
+          <div id="waContactsList" style="max-height:280px;overflow-y:auto;display:flex;flex-direction:column;gap:5px;margin-top:4px;">
+            <span style="color:var(--muted);font-size:0.83rem;">Conecte o WhatsApp para visualizar seus contatos.</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn" onclick="closeModal('whatsappModal')">Fechar</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    //External integration hooks ready for future 2D/3D Lip-Sync Avatar engines (MuseTalk, LivePortrait, Simli, HeyGen)
+    window.CloneAvatarHooks = {
+      onStateChange: (state) => {},
+      onVisemeEnergy: (rms, mouthOpen) => {},
+      onAudioChunk: (wavBlob, clauseText) => {},
+    };
+
+    const sessionId = "sess_magno_main";
+    let currentMode = "chat";
+    let handsFreeActive = false;
+    let isRecording = false;
+    let isBusy = false;
+    let isCloneSpeaking = false;
+
+    let mediaRecorder = null;
+    let recordedChunks = [];
+    let micStream = null;
+    let micAudioCtx = null;
+    let micAnalyser = null;
+    let vizAnimId = null;
+    let recStartTime = 0;
+    let recTimerId = null;
+    let recCancelled = false;
+
+    // VAD (Hands-Free Voice Activity Detection) state
+    let vadHadSpeech = false;
+    let vadLastVoiceTs = 0;
+    let vadIntervalId = null;
+
+    // Progressive TTS Playback Queue + Avatar Audio Analyser
+    let playbackCtx = null;
+    let playbackAnalyser = null;
+    let currentSourceNode = null;
+    let audioQueue = [];
+    let queuePlaying = false;
+    let queueResolvers = [];
+
+    const chatBox = document.getElementById("chatBox");
+    const emptyState = document.getElementById("emptyState");
+    const micBtn = document.getElementById("micBtn");
+    const cancelRecBtn = document.getElementById("cancelRecBtn");
+    const statusLine = document.getElementById("statusLine");
+    const vizCanvas = document.getElementById("visualizer");
+    const vizCtx = vizCanvas.getContext("2d");
+    const haloCanvas = document.getElementById("avatarHalo");
+    const haloCtx = haloCanvas.getContext("2d");
+    const avatarPortrait = document.getElementById("avatarPortrait");
+    const avatarBadge = document.getElementById("avatarBadge");
+    const btnStopSpeech = document.getElementById("btnStopSpeech");
+    const autoPlayEl = document.getElementById("autoPlay");
+
+    function openModal(id) { document.getElementById(id).classList.add("open"); }
+    function closeModal(id) { document.getElementById(id).classList.remove("open"); }
+    function setStatus(html) { statusLine.innerHTML = html; }
+
+    function escapeHtml(s) {
+      return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    function setAvatarState(state) {
+      window.CloneAvatarHooks.onStateChange(state);
+      avatarBadge.className = "avatar-state-badge " + state;
+      if (state === "speaking") {
+        avatarBadge.textContent = "🗣️ Clone Falando...";
+        btnStopSpeech.style.display = "inline-block";
+      } else if (state === "listening") {
+        avatarBadge.textContent = "🔴 Ouvindo Você...";
+        btnStopSpeech.style.display = "none";
+      } else if (state === "thinking") {
+        avatarBadge.textContent = "🧠 Pensando...";
+        btnStopSpeech.style.display = "none";
+      } else {
+        avatarBadge.textContent = handsFreeActive ? "📞 Mãos-Livres Ativo" : "🟢 Clone Pronto";
+        btnStopSpeech.style.display = "none";
+      }
+    }
+
+    // Continuous Avatar Halo Animation Loop (drives reactive glow + subtle mouth/voice scale)
+    let haloPhase = 0;
+    function renderAvatarLoop() {
+      haloPhase += 0.035;
+      haloCtx.clearRect(0, 0, 230, 230);
+      const cx = 115, cy = 115;
+
+      let energy = 0;
+      if (isCloneSpeaking && playbackAnalyser) {
+        const freq = new Uint8Array(playbackAnalyser.frequencyBinCount);
+        playbackAnalyser.getByteFrequencyData(freq);
+        let sum = 0;
+        const bins = Math.min(36, freq.length);
+        for (let i = 2; i < bins; i++) sum += freq[i];
+        energy = (sum / ((bins - 2) * 255));
+        window.CloneAvatarHooks.onVisemeEnergy(energy, Math.min(1, energy * 2.2));
+      } else if (isRecording && micAnalyser) {
+        const freq = new Uint8Array(micAnalyser.frequencyBinCount);
+        micAnalyser.getByteFrequencyData(freq);
+        let sum = 0;
+        for (let i = 2; i < 28; i++) sum += freq[i];
+        energy = (sum / (26 * 255)) * 0.6;
+      }
+
+      // Subtle breathing + voice pulse on portrait
+      const scale = 1 + (isCloneSpeaking ? energy * 0.09 : Math.sin(haloPhase) * 0.008);
+      avatarPortrait.style.transform = `scale(${scale.toFixed(4)})`;
+
+      // Draw outer frequency radial bars / aura
+      const baseR = 84;
+      const segments = 48;
+      for (let i = 0; i < segments; i++) {
+        const angle = (i / segments) * Math.PI * 2 + haloPhase * 0.3;
+        const wave = Math.sin(angle * 4 + haloPhase * 2) * 0.5 + 0.5;
+        const barLen = isCloneSpeaking
+          ? 4 + energy * 28 * (0.45 + wave * 0.75)
+          : (isRecording ? 3 + energy * 18 * wave : 2 + wave * 2);
+
+        const x1 = cx + Math.cos(angle) * baseR;
+        const y1 = cy + Math.sin(angle) * baseR;
+        const x2 = cx + Math.cos(angle) * (baseR + barLen);
+        const y2 = cy + Math.sin(angle) * (baseR + barLen);
+
+        haloCtx.beginPath();
+        haloCtx.moveTo(x1, y1);
+        haloCtx.lineTo(x2, y2);
+        haloCtx.lineWidth = 3;
+        haloCtx.lineCap = "round";
+        if (isCloneSpeaking) {
+          haloCtx.strokeStyle = `rgba(91, 140, 255, ${0.35 + energy * 0.65})`;
+        } else if (isRecording) {
+          haloCtx.strokeStyle = `rgba(255, 84, 112, ${0.35 + energy * 0.6})`;
+        } else {
+          haloCtx.strokeStyle = "rgba(147, 161, 191, 0.18)";
+        }
+        haloCtx.stroke();
+      }
+
+      requestAnimationFrame(renderAvatarLoop);
+    }
+    renderAvatarLoop();
+
+    function drawIdleVisualizer() {
+      vizCtx.clearRect(0, 0, vizCanvas.width, vizCanvas.height);
+      const bars = 26, barW = 4;
+      const gap = (vizCanvas.width - bars * barW) / (bars + 1);
+      vizCtx.fillStyle = "rgba(147, 161, 191, 0.24)";
+      for (let i = 0; i < bars; i++) {
+        vizCtx.fillRect(gap + i * (barW + gap), (vizCanvas.height - 4) / 2, barW, 4);
+      }
+    }
+    drawIdleVisualizer();
+
+    function drawLiveVisualizer() {
+      if (!micAnalyser || !isRecording) return;
+      const data = new Uint8Array(micAnalyser.frequencyBinCount);
+      micAnalyser.getByteFrequencyData(data);
+      vizCtx.clearRect(0, 0, vizCanvas.width, vizCanvas.height);
+      const bars = 26, barW = 4;
+      const gap = (vizCanvas.width - bars * barW) / (bars + 1);
+      const step = Math.max(1, Math.floor(data.length / bars));
+
+      for (let i = 0; i < bars; i++) {
+        const val = data[i * step] / 255;
+        const h = Math.max(4, val * (vizCanvas.height - 6));
+        const x = gap + i * (barW + gap);
+        vizCtx.fillStyle = val > 0.25 ? "#ff5470" : "#5b8cff";
+        vizCtx.fillRect(x, (vizCanvas.height - h) / 2, barW, h);
+      }
+      vizAnimId = requestAnimationFrame(drawLiveVisualizer);
+    }
+
+    // ========= Sample-Accurate Hardware-Clock Gapless PCM Player (Web Audio API) =========
+    let nextScheduledTime = 0;
+    let activeSources = new Set();
+    let streamFinishedReceiving = false;
+
+    function ensurePlaybackContext() {
+      if (!playbackCtx || playbackCtx.state === "closed") {
+        playbackCtx = new (window.AudioContext || window.webkitAudioContext)();
+        playbackAnalyser = playbackCtx.createAnalyser();
+        playbackAnalyser.fftSize = 128;
+        playbackAnalyser.connect(playbackCtx.destination);
+      }
+      if (playbackCtx.state === "suspended") {
+        playbackCtx.resume().catch(() => {});
+      }
+    }
+
+    function stopCloneSpeech() {
+      nextScheduledTime = 0;
+      streamFinishedReceiving = true;
+      for (const src of activeSources) {
+        try { src.onended = null; src.stop(); } catch (_) {}
+      }
+      activeSources.clear();
+      queuePlaying = false;
+      isCloneSpeaking = false;
+      setAvatarState("idle");
+      while (queueResolvers.length) {
+        const r = queueResolvers.shift();
+        r();
+      }
+    }
+    btnStopSpeech.addEventListener("click", stopCloneSpeech);
+
+    function checkAllAudioFinished() {
+      if (activeSources.size === 0 && streamFinishedReceiving) {
+        queuePlaying = false;
+        isCloneSpeaking = false;
+        nextScheduledTime = 0;
+        setAvatarState("idle");
+        while (queueResolvers.length) {
+          const r = queueResolvers.shift();
+          r();
+        }
+        if (handsFreeActive && !isBusy && !isRecording) {
+          setTimeout(() => {
+            if (handsFreeActive && !isBusy && !isRecording && !isCloneSpeaking) {
+              startRecording();
+            }
+          }, 350);
+        }
+      }
+    }
+
+    function schedulePcmChunkBase64(b64, sampleRate = 24000) {
+      if (!autoPlayEl.checked) return;
+      ensurePlaybackContext();
+
+      const bin = atob(b64);
+      const byteLen = bin.length & ~1;
+      if (byteLen < 2) return;
+      const bytes = new Uint8Array(byteLen);
+      for (let i = 0; i < byteLen; i++) bytes[i] = bin.charCodeAt(i);
+
+      const numSamples = byteLen / 2;
+      const view = new DataView(bytes.buffer);
+      const float32 = new Float32Array(numSamples);
+      for (let i = 0; i < numSamples; i++) {
+        float32[i] = view.getInt16(i * 2, true) / 32768.0;
+      }
+
+      const audioBuf = playbackCtx.createBuffer(1, numSamples, sampleRate);
+      audioBuf.copyToChannel(float32, 0);
+
+      window.CloneAvatarHooks.onAudioChunk(float32, "");
+
+      const src = playbackCtx.createBufferSource();
+      src.buffer = audioBuf;
+      src.connect(playbackAnalyser);
+
+      const now = playbackCtx.currentTime;
+      // 80ms initial jitter cushion on chunk 0, then exact sample-continuous scheduling!
+      const startAt = Math.max(now + (activeSources.size === 0 ? 0.08 : 0.01), nextScheduledTime);
+      nextScheduledTime = startAt + audioBuf.duration;
+
+      activeSources.add(src);
+      queuePlaying = true;
+      isCloneSpeaking = true;
+      setAvatarState("speaking");
+
+      src.onended = () => {
+        activeSources.delete(src);
+        checkAllAudioFinished();
+      };
+      src.start(startAt);
+    }
+
+    function waitForSpeechQueueFinish() {
+      if (activeSources.size === 0) return Promise.resolve();
+      return new Promise((resolve) => queueResolvers.push(resolve));
+    }
+
+    // ========= Audience / Privacy Selector =========
+    const audienceDescriptions = {
+      owner: "Modo Dono ativo: acesso total ao dossiê e aprendizado automático de novos fatos.",
+      friends: "Modo Amigos/Família: tom próximo; bloqueia automaticamente CPF, contas, IRPF e saúde.",
+      public: "Modo Profissional/Público: foco em carreira e tech; oculta documentos, finanças e endereços.",
+    };
+
+    document.getElementById("audienceSelect").addEventListener("change", async (e) => {
+      const mode = e.target.value;
+      document.getElementById("audienceDesc").textContent = audienceDescriptions[mode] || "";
+      await fetch("/api/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ audience_mode: mode, save_to_env: true }),
+      });
+    });
+
+    // ========= Avatar Photo Upload =========
+    function loadAvatarImage(cacheBust = "") {
+      const img = document.getElementById("avatarImg");
+      const fb = document.getElementById("avatarFallback");
+      img.onload = () => { img.style.display = "block"; fb.style.display = "none"; };
+      img.onerror = () => { img.style.display = "none"; fb.style.display = "flex"; };
+      img.src = "/api/avatar" + (cacheBust ? `?t=${cacheBust}` : "");
+    }
+
+    document.getElementById("avatarInput").addEventListener("change", async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await fetch("/api/avatar", { method: "POST", body: fd });
+      if (res.ok) loadAvatarImage(Date.now());
+      e.target.value = "";
+    });
+
+    // ========= Config & Memory Loading =========
+    async function loadConfig() {
+      try {
+        const res = await fetch("/api/config");
+        const data = await res.json();
+
+        document.getElementById("cfgVoiceId").value = data.voice_id || "";
+        document.getElementById("cfgApiMasked").textContent = data.api_key_masked || "não configurada";
+        document.getElementById("cfgStyle").value = data.default_style || "";
+        document.getElementById("cfgSystem").value = data.system_instruction || "";
+        document.getElementById("cfgTtsModel").value = data.tts_model || "";
+        document.getElementById("cfgTtsTemp").value = data.tts_temperature ?? "0.7";
+        document.getElementById("cfgChatModel").value = data.chat_model || "";
+
+        if (data.audience_mode) {
+          document.getElementById("audienceSelect").value = data.audience_mode;
+          document.getElementById("audienceDesc").textContent = audienceDescriptions[data.audience_mode] || "";
+        }
+        if (data.has_avatar) loadAvatarImage(Date.now());
+        if (data.knowledge) renderKnowledgeSummary(data.knowledge);
+
+        const dot = document.getElementById("voiceDot");
+        const pillText = document.getElementById("voicePillText");
+        const alertBanner = document.getElementById("voiceAlert");
+        if (data.voice_status && data.voice_status.ok) {
+          dot.className = "dot ok";
+          pillText.textContent = `Voz: ${data.voice_status.display_name || data.voice_id}`;
+          alertBanner.classList.remove("visible");
+        } else {
+          dot.className = "dot warn";
+          pillText.textContent = `Voz indisponível: ${data.voice_id}`;
+          document.getElementById("voiceAlertText").innerHTML =
+            `<strong>Atenção:</strong> A voz <code>${escapeHtml(data.voice_id)}</code> não foi encontrada nesta API Key.`;
+          alertBanner.classList.add("visible");
+        }
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    function renderKnowledgeSummary(kb) {
+      document.getElementById("memCount").textContent = String(kb.total_files || 0);
+      const listEl = document.getElementById("memoryList");
+      if (kb.files && kb.files.length) {
+        listEl.innerHTML = kb.files.map(f =>
+          `<div>📄 <strong>${escapeHtml(f.name)}</strong> — ${(f.chars / 1000).toFixed(1)}k chars • ${f.sections} seções</div>`
+        ).join("");
+      }
+      if (kb.speaking_dna != null) {
+        document.getElementById("dnaTextarea").value = kb.speaking_dna;
+      }
+      if (kb.living_memories != null) {
+        document.getElementById("livingMemoriesBox").textContent = kb.living_memories || "Nenhuma memória extra aprendida ainda.";
+      }
+    }
+
+    // ========= Streaming Request Consumer (NDJSON) =========
+    function createBotMessageCard(replyText, voiceId, learnedMemory) {
+      if (emptyState) emptyState.style.display = "none";
+      const div = document.createElement("div");
+      div.className = "msg bot";
+      let html = `<div class="msg-label">Clone Digital do Magno</div>`;
+      html += `<div>${escapeHtml(replyText)}</div>`;
+      if (learnedMemory) {
+        html += `<div class="memory-toast">🧠 Nova memória salva: ${escapeHtml(learnedMemory)}</div>`;
+      }
+      html += `<div class="audio-slot"></div><div class="msg-meta"><span class="timing-slot">🔊 Sintetizando voz em streaming...</span><span class="dl-slot"></span></div>`;
+      div.innerHTML = html;
+      chatBox.appendChild(div);
+      chatBox.scrollTop = chatBox.scrollHeight;
+      return div;
+    }
+
+    function addSimpleMessage(role, text) {
+      if (emptyState) emptyState.style.display = "none";
+      const div = document.createElement("div");
+      div.className = "msg " + role;
+      if (role === "user") {
+        div.innerHTML = `<div class="msg-label">Você</div><div>${escapeHtml(text)}</div>`;
+      } else {
+        div.innerHTML = `<strong>⚠️ Aviso:</strong> ${escapeHtml(text)}`;
+      }
+      chatBox.appendChild(div);
+      chatBox.scrollTop = chatBox.scrollHeight;
+    }
+
+    async function consumeNdjsonStream(response, fallbackUserText = null) {
+      if (!response.ok) {
+        let errMsg = "Falha na requisição.";
+        try {
+          const j = await response.json();
+          errMsg = j.detail || j.error || errMsg;
+        } catch (_) {}
+        addSimpleMessage("error", errMsg);
+        return;
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let botCard = null;
+      streamFinishedReceiving = false;
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          const evt = JSON.parse(line);
+
+          if (evt.type === "meta") {
+            addSimpleMessage("user", evt.user_transcript || fallbackUserText || "");
+            botCard = createBotMessageCard(evt.reply_text, evt.voice_id, evt.learned_memory);
+            if (evt.learned_memory) {
+              fetch("/api/knowledge").then(r => r.json()).then(renderKnowledgeSummary).catch(() => {});
+            }
+            setStatus("🗣️ Falando resposta em tempo real...");
+          } else if (evt.type === "pcm_chunk") {
+            schedulePcmChunkBase64(evt.pcm_base64, evt.sample_rate || 24000);
+          } else if (evt.type === "error") {
+            streamFinishedReceiving = true;
+            addSimpleMessage("error", evt.error);
+          } else if (evt.type === "done" && botCard) {
+            streamFinishedReceiving = true;
+            checkAllAudioFinished();
+            if (evt.full_audio_base64) {
+              const audioUrl = `data:audio/wav;base64,${evt.full_audio_base64}`;
+              botCard.querySelector(".audio-slot").innerHTML = `<audio controls src="${audioUrl}"></audio>`;
+              botCard.querySelector(".dl-slot").innerHTML = `<a class="download-link" href="${audioUrl}" download="${escapeHtml(evt.filename)}">⬇ WAV</a>`;
+            }
+            const t = evt.timings || {};
+            if (t.first_audio_ms) {
+              botCard.querySelector(".timing-slot").textContent =
+                `⚡ 1º áudio em ${(t.first_audio_ms / 1000).toFixed(1)}s (IA ${(t.chat_ms / 1000).toFixed(1)}s)`;
+            }
+            chatBox.scrollTop = chatBox.scrollHeight;
+          }
+        }
+      }
+      streamFinishedReceiving = true;
+      checkAllAudioFinished();
+    }
+
+    // ========= Microphone + Hands-Free VAD Recording =========
+    async function startRecording() {
+      if (isBusy || isRecording) return;
+      if (isCloneSpeaking) stopCloneSpeech();
+
+      try {
+        micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch (err) {
+        addSimpleMessage("error", "Permita o acesso ao microfone no navegador.");
+        return;
+      }
+
+      const preferredTypes = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"];
+      let mimeType = "";
+      for (const t of preferredTypes) {
+        if (MediaRecorder.isTypeSupported(t)) { mimeType = t; break; }
+      }
+
+      recordedChunks = [];
+      recCancelled = false;
+      mediaRecorder = mimeType ? new MediaRecorder(micStream, { mimeType }) : new MediaRecorder(micStream);
+      mediaRecorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) recordedChunks.push(e.data); };
+      mediaRecorder.onstop = handleRecordingStopped;
+
+      micAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const src = micAudioCtx.createMediaStreamSource(micStream);
+      micAnalyser = micAudioCtx.createAnalyser();
+      micAnalyser.fftSize = 256;
+      src.connect(micAnalyser);
+
+      isRecording = true;
+      recStartTime = Date.now();
+      vadHadSpeech = false;
+      vadLastVoiceTs = Date.now();
+
+      micBtn.classList.add("recording");
+      micBtn.textContent = "⏹️";
+      cancelRecBtn.style.display = "inline-block";
+      setAvatarState("listening");
+
+      mediaRecorder.start(150);
+      drawLiveVisualizer();
+
+      // Hands-Free VAD loop: detects speech energy and auto-stops after ~1.35s of silence
+      if (handsFreeActive) {
+        const timeBuf = new Uint8Array(micAnalyser.fftSize);
+        vadIntervalId = setInterval(() => {
+          if (!isRecording || !micAnalyser) return;
+          micAnalyser.getByteTimeDomainData(timeBuf);
+          let sumSq = 0;
+          for (let i = 0; i < timeBuf.length; i++) {
+            const norm = (timeBuf[i] - 128) / 128;
+            sumSq += norm * norm;
+          }
+          const rms = Math.sqrt(sumSq / timeBuf.length);
+          const now = Date.now();
+          if (rms > 0.032) {
+            vadHadSpeech = true;
+            vadLastVoiceTs = now;
+          } else if (vadHadSpeech && now - vadLastVoiceTs > 1350) {
+            stopRecording(false);
+          }
+        }, 100);
+      }
+
+      recTimerId = setInterval(() => {
+        const sec = Math.floor((Date.now() - recStartTime) / 1000);
+        const mm = String(Math.floor(sec / 60)).padStart(2, "0");
+        const ss = String(sec % 60).padStart(2, "0");
+        setStatus(
+          handsFreeActive
+            ? `📞 Ouvindo (${mm}:${ss}) — fale normalmente; envio automático ao pausar`
+            : `🔴 Gravando <strong>${mm}:${ss}</strong> — clique em ⏹️ ou aperte <strong>Espaço</strong> para enviar`
+        );
+      }, 250);
+    }
+
+    function stopRecording(cancel = false) {
+      if (!isRecording) return;
+      recCancelled = cancel;
+      isRecording = false;
+      clearInterval(recTimerId);
+      clearInterval(vadIntervalId);
+      cancelAnimationFrame(vizAnimId);
+      micBtn.classList.remove("recording");
+      micBtn.textContent = "🎤";
+      cancelRecBtn.style.display = "none";
+      drawIdleVisualizer();
+
+      if (mediaRecorder && mediaRecorder.state !== "inactive") mediaRecorder.stop();
+      if (micStream) { micStream.getTracks().forEach(t => t.stop()); micStream = null; }
+      if (micAudioCtx) { micAudioCtx.close().catch(() => {}); micAudioCtx = null; }
+      if (cancel) setAvatarState("idle");
+    }
+
+    async function handleRecordingStopped() {
+      if (recCancelled) {
+        setStatus("Gravação cancelada.");
+        return;
+      }
+      const blob = new Blob(recordedChunks, { type: mediaRecorder.mimeType || "audio/webm" });
+      if (blob.size < 600) {
+        setStatus("Áudio muito curto.");
+        if (handsFreeActive) setTimeout(startRecording, 400);
+        return;
+      }
+      await sendAudioBlob(blob);
+    }
+
+    async function sendAudioBlob(blob) {
+      isBusy = true;
+      micBtn.disabled = true;
+      micBtn.classList.add("busy");
+      document.getElementById("sendTextBtn").disabled = true;
+      setAvatarState("thinking");
+      setStatus("🧠 Entendendo e preparando resposta do clone...");
+
+      try {
+        const fd = new FormData();
+        fd.append("audio", blob, "fala.webm");
+        fd.append("session_id", sessionId);
+        fd.append("mode", currentMode);
+        fd.append("audience", document.getElementById("audienceSelect").value);
+        fd.append("pure_timbre", String(document.getElementById("pureTimbre").checked));
+
+        const res = await fetch("/api/talk-stream", { method: "POST", body: fd });
+        await consumeNdjsonStream(res);
+        setStatus(handsFreeActive ? "📞 Chamada ativa — aguardando fim da fala..." : "✅ Pronto! Clique em 🎤 ou aperte <strong>Espaço</strong>.");
+      } catch (err) {
+        addSimpleMessage("error", "Erro de conexão: " + err.message);
+        setAvatarState("idle");
+      } finally {
+        isBusy = false;
+        micBtn.disabled = false;
+        micBtn.classList.remove("busy");
+        document.getElementById("sendTextBtn").disabled = false;
+      }
+    }
+
+    micBtn.addEventListener("click", () => {
+      ensurePlaybackContext();
+      if (isRecording) stopRecording(false);
+      else startRecording();
+    });
+    cancelRecBtn.addEventListener("click", () => {
+      handsFreeActive = false;
+      document.getElementById("btnHandsFree").classList.remove("btn-call-active");
+      document.getElementById("btnHandsFree").textContent = "📞 Chamada Mãos-Livres: OFF";
+      stopRecording(true);
+    });
+
+    document.getElementById("btnHandsFree").addEventListener("click", () => {
+      ensurePlaybackContext();
+      handsFreeActive = !handsFreeActive;
+      const btn = document.getElementById("btnHandsFree");
+      if (handsFreeActive) {
+        btn.classList.add("btn-call-active");
+        btn.textContent = "📞 Chamada Mãos-Livres: ON";
+        if (!isRecording && !isBusy && !isCloneSpeaking) startRecording();
+      } else {
+        btn.classList.remove("btn-call-active");
+        btn.textContent = "📞 Chamada Mãos-Livres: OFF";
+        if (isRecording) stopRecording(true);
+      }
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.code !== "Space") return;
+      const tag = (document.activeElement && document.activeElement.tagName || "").toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select") return;
+      if (document.querySelector(".modal-backdrop.open")) return;
+      e.preventDefault();
+      ensurePlaybackContext();
+      if (isRecording) stopRecording(false);
+      else startRecording();
+    });
+
+    document.getElementById("textForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      ensurePlaybackContext();
+      const input = document.getElementById("textInput");
+      const text = input.value.trim();
+      if (!text || isBusy) return;
+      input.value = "";
+
+      isBusy = true;
+      micBtn.disabled = true;
+      document.getElementById("sendTextBtn").disabled = true;
+      setAvatarState("thinking");
+      setStatus("🧠 Pensando...");
+
+      try {
+        const res = await fetch("/api/talk-text-stream", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text,
+            session_id: sessionId,
+            mode: currentMode,
+            audience: document.getElementById("audienceSelect").value,
+            pure_timbre: document.getElementById("pureTimbre").checked,
+          }),
+        });
+        await consumeNdjsonStream(res, text);
+        setStatus("✅ Pronto!");
+      } catch (err) {
+        addSimpleMessage("error", "Erro: " + err.message);
+        setAvatarState("idle");
+      } finally {
+        isBusy = false;
+        micBtn.disabled = false;
+        document.getElementById("sendTextBtn").disabled = false;
+      }
+    });
+
+    // Mode & Modals wiring
+    document.getElementById("modeChat").addEventListener("click", () => {
+      currentMode = "chat";
+      document.getElementById("modeChat").classList.add("active");
+      document.getElementById("modeEcho").classList.remove("active");
+    });
+    document.getElementById("modeEcho").addEventListener("click", () => {
+      currentMode = "echo";
+      document.getElementById("modeEcho").classList.add("active");
+      document.getElementById("modeChat").classList.remove("active");
+    });
+
+    document.getElementById("btnReset").addEventListener("click", async () => {
+      stopCloneSpeech();
+      await fetch("/api/reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: sessionId }),
+      });
+      chatBox.innerHTML = "";
+      chatBox.appendChild(emptyState);
+      emptyState.style.display = "block";
+      setStatus("Conversa limpa!");
+    });
+
+    // Memory & DNA Modal Tabs
+    document.getElementById("tabMemDocs").addEventListener("click", () => {
+      document.getElementById("tabMemDocs").classList.add("active");
+      document.getElementById("tabMemDna").classList.remove("active");
+      document.getElementById("paneMemDocs").style.display = "flex";
+      document.getElementById("paneMemDna").style.display = "none";
+    });
+    document.getElementById("tabMemDna").addEventListener("click", () => {
+      document.getElementById("tabMemDna").classList.add("active");
+      document.getElementById("tabMemDocs").classList.remove("active");
+      document.getElementById("paneMemDna").style.display = "flex";
+      document.getElementById("paneMemDocs").style.display = "none";
+    });
+
+    document.getElementById("btnOpenMemory").addEventListener("click", async () => {
+      openModal("memoryModal");
+      const r = await fetch("/api/knowledge");
+      renderKnowledgeSummary(await r.json());
+    });
+
+    document.getElementById("btnAddManualMemory").addEventListener("click", async () => {
+      const inp = document.getElementById("manualMemoryInput");
+      const fact = inp.value.trim();
+      if (!fact) return;
+      const r = await fetch("/api/knowledge/memory", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fact }),
+      });
+      const data = await r.json();
+      inp.value = "";
+      renderKnowledgeSummary(data.knowledge);
+    });
+
+    document.getElementById("btnSaveDna").addEventListener("click", async () => {
+      const dna = document.getElementById("dnaTextarea").value;
+      const r = await fetch("/api/knowledge/dna", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ speaking_dna: dna }),
+      });
+      const data = await r.json();
+      renderKnowledgeSummary(data.knowledge);
+      document.getElementById("dnaStatus").textContent = "✅ DNA salvo!";
+      setTimeout(() => { document.getElementById("dnaStatus").textContent = ""; }, 2500);
+    });
+
+    document.getElementById("btnReloadMemory").addEventListener("click", async () => {
+      const r = await fetch("/api/knowledge/reload", { method: "POST" });
+      renderKnowledgeSummary(await r.json());
+      document.getElementById("memoryStatus").textContent = "✅ Atualizado!";
+    });
+
+    document.getElementById("fileKnowledge").addEventListener("change", async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const fd = new FormData();
+      fd.append("file", file);
+      const r = await fetch("/api/knowledge/upload", { method: "POST", body: fd });
+      const d = await r.json();
+      if (r.ok) renderKnowledgeSummary(d.knowledge);
+      e.target.value = "";
+    });
+
+    // Settings Modal
+    async function loadVoicesDropdown() {
+      const sel = document.getElementById("cfgVoiceSelect");
+      sel.innerHTML = `<option value="">Carregando...</option>`;
+      try {
+        const r = await fetch("/api/voices");
+        const d = await r.json();
+        sel.innerHTML = `<option value="">— Escolher voz —</option>`;
+        if (d.custom_voices && d.custom_voices.length) {
+          const g = document.createElement("optgroup");
+          g.label = "Seus Clones";
+          d.custom_voices.forEach(v => {
+            const o = document.createElement("option");
+            o.value = v.id; o.textContent = `${v.display_name} (${v.id})`;
+            g.appendChild(o);
+          });
+          sel.appendChild(g);
+        }
+        if (d.pt_br_voices && d.pt_br_voices.length) {
+          const g = document.createElement("optgroup");
+          g.label = "Vozes pt-BR";
+          d.pt_br_voices.forEach(v => {
+            const o = document.createElement("option");
+            o.value = v.id; o.textContent = `${v.display_name} (${v.id})`;
+            g.appendChild(o);
+          });
+          sel.appendChild(g);
+        }
+      } catch (_) {}
+    }
+
+    document.getElementById("cfgVoiceSelect").addEventListener("change", (e) => {
+      if (e.target.value) document.getElementById("cfgVoiceId").value = e.target.value;
+    });
+    document.getElementById("btnReloadVoices").addEventListener("click", loadVoicesDropdown);
+    document.getElementById("btnOpenSettings").addEventListener("click", () => { openModal("settingsModal"); loadVoicesDropdown(); });
+    document.getElementById("btnAlertSettings").addEventListener("click", () => { openModal("settingsModal"); loadVoicesDropdown(); });
+    document.getElementById("btnOpenClone").addEventListener("click", () => openModal("cloneModal"));
+    document.getElementById("btnAlertClone").addEventListener("click", () => openModal("cloneModal"));
+
+    document.getElementById("btnSaveSettings").addEventListener("click", async () => {
+      const body = {
+        voice_id: document.getElementById("cfgVoiceId").value.trim(),
+        default_style: document.getElementById("cfgStyle").value.trim(),
+        system_instruction: document.getElementById("cfgSystem").value.trim(),
+        tts_model: document.getElementById("cfgTtsModel").value.trim(),
+        tts_temperature: parseFloat(document.getElementById("cfgTtsTemp").value) || 0.7,
+        chat_model: document.getElementById("cfgChatModel").value.trim(),
+        save_to_env: true,
+      };
+      const k = document.getElementById("cfgApiKey").value.trim();
+      if (k) body.api_key = k;
+      await fetch("/api/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      document.getElementById("cfgApiKey").value = "";
+      await loadConfig();
+      closeModal("settingsModal");
+    });
+
+    // ========= Voice Cloning Helpers =========
+    let consentWavBlob = null, sampleWavBlob = null, rawSampleSourceBlob = null, freeSampleWavBlob = null, cloneRecState = null;
+
+    document.getElementById("tabFreeVoice").addEventListener("click", () => {
+      document.getElementById("tabFreeVoice").classList.add("active");
+      document.getElementById("tabPaidClone").classList.remove("active");
+      document.getElementById("paneFreeVoice").style.display = "flex";
+      document.getElementById("panePaidClone").style.display = "none";
+    });
+    document.getElementById("tabPaidClone").addEventListener("click", () => {
+      document.getElementById("tabPaidClone").classList.add("active");
+      document.getElementById("tabFreeVoice").classList.remove("active");
+      document.getElementById("panePaidClone").style.display = "flex";
+      document.getElementById("paneFreeVoice").style.display = "none";
+    });
+
+    async function blobTo24kWav(blob, startSec = 0, endSec = null) {
+      const arrayBuf = await blob.arrayBuffer();
+      const tmpCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const decoded = await tmpCtx.decodeAudioData(arrayBuf);
+      await tmpCtx.close();
+
+      const totalDur = decoded.duration;
+      const s0 = Math.max(0, Math.min(totalDur, Number(startSec) || 0));
+      const s1 = endSec != null ? Math.max(s0 + 0.5, Math.min(totalDur, Number(endSec))) : totalDur;
+      const clipDur = Math.max(0.5, s1 - s0);
+      const targetRate = 24000;
+      const offline = new OfflineAudioContext(1, Math.ceil(clipDur * targetRate), targetRate);
+      const src = offline.createBufferSource();
+      src.buffer = decoded;
+      src.connect(offline.destination);
+      src.start(0, s0, clipDur);
+      const rendered = await offline.startRendering();
+      const samples = rendered.getChannelData(0);
+
+      let peak = 0;
+      for (let i = 0; i < samples.length; i++) if (Math.abs(samples[i]) > peak) peak = Math.abs(samples[i]);
+      const gain = (peak > 0.02 && peak < 0.55) ? (0.75 / peak) : 1.0;
+
+      const buffer = new ArrayBuffer(44 + samples.length * 2);
+      const view = new DataView(buffer);
+      const writeStr = (off, str) => { for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i)); };
+      writeStr(0, "RIFF"); view.setUint32(4, 36 + samples.length * 2, true); writeStr(8, "WAVE"); writeStr(12, "fmt ");
+      view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+      view.setUint32(24, targetRate, true); view.setUint32(28, targetRate * 2, true);
+      view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+      writeStr(36, "data"); view.setUint32(40, samples.length * 2, true);
+      let offset = 44;
+      for (let i = 0; i < samples.length; i++, offset += 2) {
+        const s = Math.max(-1, Math.min(1, samples[i] * gain));
+        view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      }
+      return { wavBlob: new Blob([buffer], { type: "audio/wav" }), totalDur, clipDur };
+    }
+
+    function updateCloneSubmitState() {
+      document.getElementById("btnSubmitClone").disabled = !(consentWavBlob && sampleWavBlob);
+    }
+
+    async function applySampleBlob(sourceBlob, autoTrim = true) {
+      rawSampleSourceBlob = sourceBlob;
+      const initial = await blobTo24kWav(sourceBlob);
+      let finalWav = initial.wavBlob, usedDur = initial.clipDur;
+      if (initial.totalDur > 12) {
+        document.getElementById("trimBox").style.display = "flex";
+        document.getElementById("trimStart").value = "0";
+        document.getElementById("trimEnd").value = Math.min(initial.totalDur, 32).toFixed(1);
+        if (autoTrim && initial.totalDur > 45) {
+          const tr = await blobTo24kWav(sourceBlob, 0, 32);
+          finalWav = tr.wavBlob; usedDur = tr.clipDur;
+        }
+      }
+      sampleWavBlob = finalWav;
+      document.getElementById("samplePreview").src = URL.createObjectURL(finalWav);
+      document.getElementById("samplePreview").style.display = "block";
+      document.getElementById("sampleStatus").textContent = `✅ ${usedDur.toFixed(1)}s prontos`;
+      updateCloneSubmitState();
+    }
+
+    document.getElementById("btnApplyTrim").addEventListener("click", async () => {
+      if (!rawSampleSourceBlob) return;
+      const s0 = parseFloat(document.getElementById("trimStart").value) || 0;
+      const s1 = parseFloat(document.getElementById("trimEnd").value) || (s0 + 30);
+      const tr = await blobTo24kWav(rawSampleSourceBlob, s0, s1);
+      sampleWavBlob = tr.wavBlob;
+      document.getElementById("samplePreview").src = URL.createObjectURL(sampleWavBlob);
+      document.getElementById("sampleStatus").textContent = `✅ Recorte ${tr.clipDur.toFixed(1)}s`;
+    });
+
+    document.getElementById("fileConsent").addEventListener("change", async (e) => {
+      const f = e.target.files && e.target.files[0]; if (!f) return;
+      const r = await blobTo24kWav(f); consentWavBlob = r.wavBlob;
+      document.getElementById("consentPreview").src = URL.createObjectURL(consentWavBlob);
+      document.getElementById("consentPreview").style.display = "block";
+      document.getElementById("consentStatus").textContent = `✅ ${r.clipDur.toFixed(1)}s`;
+      updateCloneSubmitState();
+    });
+
+    document.getElementById("fileSample").addEventListener("change", async (e) => {
+      const f = e.target.files && e.target.files[0]; if (f) await applySampleBlob(f, true);
+    });
+
+    async function toggleCloneRecord(kind) {
+      const map = {
+        consent: { b: "btnRecConsent", s: "consentStatus", p: "consentPreview", l: "🎤 Regravar" },
+        sample: { b: "btnRecSample", s: "sampleStatus", p: "samplePreview", l: "🎤 Regravar Puro" },
+        freeSample: { b: "btnRecFreeSample", s: "freeSampleStatus", p: "freeSamplePreview", l: "🎤 Regravar" },
+      }[kind];
+      const btn = document.getElementById(map.b);
+      if (cloneRecState && cloneRecState.kind === kind) {
+        cloneRecState.recorder.stop();
+        cloneRecState.stream.getTracks().forEach(t => t.stop());
+        btn.textContent = map.l;
+        return;
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 }
+      });
+      const chunks = [];
+      const recorder = new MediaRecorder(stream);
+      recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
+      recorder.onstop = async () => {
+        const raw = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+        if (kind === "sample") await applySampleBlob(raw, false);
+        else {
+          const { wavBlob, clipDur } = await blobTo24kWav(raw);
+          if (kind === "consent") consentWavBlob = wavBlob; else freeSampleWavBlob = wavBlob;
+          document.getElementById(map.p).src = URL.createObjectURL(wavBlob);
+          document.getElementById(map.p).style.display = "block";
+          document.getElementById(map.s).textContent = `✅ ${clipDur.toFixed(1)}s`;
+          updateCloneSubmitState();
+        }
+        cloneRecState = null;
+      };
+      cloneRecState = { kind, recorder, stream };
+      recorder.start();
+      btn.textContent = "⏹️ Parar";
+      document.getElementById(map.s).textContent = "🔴 Gravando...";
+    }
+
+    document.getElementById("btnRecConsent").addEventListener("click", () => toggleCloneRecord("consent"));
+    document.getElementById("btnRecSample").addEventListener("click", () => toggleCloneRecord("sample"));
+    document.getElementById("btnRecFreeSample").addEventListener("click", () => toggleCloneRecord("freeSample"));
+
+    document.getElementById("btnSubmitClone").addEventListener("click", async () => {
+      const btn = document.getElementById("btnSubmitClone");
+      const resEl = document.getElementById("cloneResult");
+      btn.disabled = true; resEl.textContent = "⏳ Criando clone...";
+      try {
+        const fd = new FormData();
+        fd.append("display_name", document.getElementById("cloneName").value.trim() || "Clone Magno");
+        fd.append("consent_audio", consentWavBlob, "consent.wav");
+        fd.append("source_audio", sampleWavBlob, "sample.wav");
+        const r = await fetch("/api/clone-voice", { method: "POST", body: fd });
+        const d = await r.json();
+        resEl.innerHTML = r.ok ? `<span style="color:#5eead4;">✅ Ativado: <code>${escapeHtml(d.voice.id)}</code></span>` : `<span style="color:#ff9bb0;">❌ ${escapeHtml(d.detail)}</span>`;
+        if (r.ok) await loadConfig();
+      } finally { btn.disabled = false; }
+    });
+
+    document.getElementById("btnSubmitFreeVoice").addEventListener("click", async () => {
+      const btn = document.getElementById("btnSubmitFreeVoice");
+      const resEl = document.getElementById("freeVoiceResult");
+      btn.disabled = true; resEl.textContent = "⏳ Gerando voz...";
+      try {
+        const fd = new FormData();
+        fd.append("display_name", document.getElementById("cloneName").value.trim() || "Voz Magno");
+        fd.append("voice_prompt", document.getElementById("freeVoicePrompt").value.trim());
+        const aud = freeSampleWavBlob || sampleWavBlob;
+        if (aud) fd.append("sample_audio", aud, "ref.wav");
+        const r = await fetch("/api/design-voice", { method: "POST", body: fd });
+        const d = await r.json();
+        resEl.innerHTML = r.ok ? `<span style="color:#5eead4;">✅ Ativada: <code>${escapeHtml(d.voice.id)}</code></span>` : `<span style="color:#ff9bb0;">❌ ${escapeHtml(d.detail)}</span>`;
+        if (r.ok) await loadConfig();
+      } finally { btn.disabled = false; }
+    });
+
+    // ========= WhatsApp Central JS =========
+    let waContactsCache = [];
+    let waAllowedSet = new Set();
+    let waPollTimer = null;
+
+    function switchWaTab(which) {
+      ["Conn", "Recados", "Contacts"].forEach(t => {
+        document.getElementById("tabWa" + t).classList.toggle("active", t === which);
+        document.getElementById("paneWa" + t).style.display = (t === which) ? "flex" : "none";
+      });
+      if (which === "Recados") loadWaRecados();
+      if (which === "Contacts") loadWaContacts();
+    }
+    document.getElementById("tabWaConn").addEventListener("click", () => switchWaTab("Conn"));
+    document.getElementById("tabWaRecados").addEventListener("click", () => switchWaTab("Recados"));
+    document.getElementById("tabWaContacts").addEventListener("click", () => switchWaTab("Contacts"));
+
+    function updateWaEnabledBadge(checked) {
+      const lbl = document.getElementById("waEnabledLabel");
+      lbl.textContent = checked ? "ATIVO" : "PAUSADO";
+      lbl.style.color = checked ? "#5eead4" : "#fbbf24";
+    }
+
+    document.getElementById("waEnabled").addEventListener("change", async (e) => {
+      const en = e.target.checked;
+      updateWaEnabledBadge(en);
+      await fetch("/api/whatsapp/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: en }),
+      });
+      refreshWaStatus(false);
+    });
+
+    async function refreshWaStatus(syncInputs = false) {
+      try {
+        const res = await fetch("/api/whatsapp/status");
+        const data = await res.json();
+        const st = data.bridge || {};
+        const cfg = data.config || {};
+        const recCount = data.recados_count || 0;
+
+        document.getElementById("waRecadosTabCount").textContent = String(recCount);
+        const badgeEl = document.getElementById("waBadgeText");
+
+        const statusTxt = document.getElementById("waConnStatusText");
+        const qrImg = document.getElementById("waQrImage");
+        const qrHint = document.getElementById("waQrHint");
+        const btnConn = document.getElementById("btnWaConnect");
+        const btnOut = document.getElementById("btnWaLogout");
+
+        if (st.state === "connected") {
+          const meName = (st.me && st.me.name) || "Magno";
+          const mePhone = (st.me && st.me.phone) ? `+${st.me.phone}` : "";
+          statusTxt.innerHTML = `✅ WhatsApp Conectado: <span style="color:#5eead4;">${escapeHtml(meName)} (${escapeHtml(mePhone)})</span> • ${st.contactsCount || 0} contatos`;
+          qrImg.style.display = "none";
+          qrHint.style.display = "none";
+          btnConn.style.display = "none";
+          btnOut.style.display = "inline-block";
+          badgeEl.textContent = cfg.enabled ? `🟢 Ativo (${recCount})` : `🟡 Pausado (${recCount})`;
+        } else if (st.state === "qr" && st.qrDataUrl) {
+          statusTxt.textContent = "📲 Escaneie o QR Code abaixo com seu WhatsApp:";
+          qrImg.src = st.qrDataUrl;
+          qrImg.style.display = "block";
+          qrHint.style.display = "block";
+          btnConn.style.display = "none";
+          btnOut.style.display = "none";
+          badgeEl.textContent = "(Ler QR)";
+        } else if (st.state === "connecting") {
+          statusTxt.textContent = "⏳ Iniciando sessão do WhatsApp...";
+          qrImg.style.display = "none";
+          qrHint.style.display = "none";
+          btnConn.style.display = "none";
+          btnOut.style.display = "none";
+          badgeEl.textContent = "(Conectando...)";
+        } else {
+          statusTxt.textContent = "⚪ WhatsApp ainda não conectado.";
+          qrImg.style.display = "none";
+          qrHint.style.display = "none";
+          btnConn.style.display = "inline-block";
+          btnOut.style.display = "none";
+          badgeEl.textContent = "(Conectar)";
+        }
+
+        if (syncInputs) {
+          document.getElementById("waEnabled").checked = !!cfg.enabled;
+          updateWaEnabledBadge(!!cfg.enabled);
+          document.getElementById("waFilterMode").value = cfg.filter_mode || "all_private";
+          document.getElementById("waAwayNote").value = cfg.away_note || "";
+          document.getElementById("waNotifySelf").checked = cfg.notify_self !== false;
+          waAllowedSet = new Set(cfg.allowed_jids || []);
+        }
+      } catch (_) {}
+    }
+
+    async function openWhatsAppModal() {
+      openModal("whatsappModal");
+      await refreshWaStatus(true);
+      clearInterval(waPollTimer);
+      waPollTimer = setInterval(() => {
+        if (!document.getElementById("whatsappModal").classList.contains("open")) {
+          clearInterval(waPollTimer);
+          return;
+        }
+        refreshWaStatus(false);
+      }, 2500);
+    }
+    document.getElementById("btnOpenWhatsApp").addEventListener("click", openWhatsAppModal);
+    document.getElementById("btnAvatarWhatsApp").addEventListener("click", openWhatsAppModal);
+
+    document.getElementById("btnWaConnect").addEventListener("click", async () => {
+      document.getElementById("waConnStatusText").textContent = "⏳ Gerando QR Code...";
+      await fetch("/api/whatsapp/connect", { method: "POST" });
+      await refreshWaStatus(false);
+    });
+
+    document.getElementById("btnWaLogout").addEventListener("click", async () => {
+      await fetch("/api/whatsapp/logout", { method: "POST" });
+      await refreshWaStatus(true);
+    });
+
+    document.getElementById("btnWaSaveConfig").addEventListener("click", async () => {
+      const payload = {
+        enabled: document.getElementById("waEnabled").checked,
+        filter_mode: document.getElementById("waFilterMode").value,
+        away_note: document.getElementById("waAwayNote").value.trim(),
+        notify_self: document.getElementById("waNotifySelf").checked,
+        allowed_jids: Array.from(waAllowedSet),
+      };
+      await fetch("/api/whatsapp/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      document.getElementById("waSaveMsg").textContent = "✅ Regras salvas!";
+      setTimeout(() => { document.getElementById("waSaveMsg").textContent = ""; }, 2500);
+      refreshWaStatus(false);
+    });
+
+    async function loadWaRecados() {
+      const box = document.getElementById("waRecadosList");
+      const r = await fetch("/api/whatsapp/recados");
+      const d = await r.json();
+      const list = d.recados || [];
+      document.getElementById("waRecadosTabCount").textContent = String(list.length);
+      if (!list.length) {
+        box.innerHTML = `<span style="color:var(--muted);font-size:0.85rem;">Nenhum recado registrado ainda.</span>`;
+        return;
+      }
+      box.innerHTML = list.map(item => `
+        <div class="step-card" style="gap:4px;">
+          <div style="display:flex;justify-content:space-between;font-size:0.78rem;color:var(--muted);">
+            <strong>👤 ${escapeHtml(item.contact_name)} ${item.phone ? "(+" + escapeHtml(item.phone) + ")" : ""}</strong>
+            <span>${escapeHtml(item.timestamp)}</span>
+          </div>
+          <div style="color:#5eead4;font-size:0.88rem;font-weight:600;">📌 ${escapeHtml(item.summary)}</div>
+          <div style="font-size:0.8rem;color:var(--text);">💬 Contato disse: <em>"${escapeHtml(item.transcript)}"</em></div>
+          <div style="font-size:0.77rem;color:var(--muted);">🗣️ Clone respondeu em áudio: "${escapeHtml(item.clone_reply)}"</div>
+        </div>
+      `).join("");
+    }
+
+    document.getElementById("btnWaRefreshRecados").addEventListener("click", loadWaRecados);
+    document.getElementById("btnWaClearRecados").addEventListener("click", async () => {
+      await fetch("/api/whatsapp/recados", { method: "DELETE" });
+      loadWaRecados();
+      refreshWaStatus(false);
+    });
+
+    function renderWaContacts() {
+      const q = (document.getElementById("waContactSearch").value || "").toLowerCase().trim();
+      const box = document.getElementById("waContactsList");
+      const filtered = waContactsCache.filter(c =>
+        !q || c.displayName.toLowerCase().includes(q) || (c.phone || "").includes(q)
+      );
+      if (!filtered.length) {
+        box.innerHTML = `<span style="color:var(--muted);font-size:0.82rem;">Nenhum contato encontrado (conecte o WhatsApp na primeira aba para carregar sua lista).</span>`;
+        return;
+      }
+      box.innerHTML = filtered.slice(0, 200).map(c => {
+        const checked = waAllowedSet.has(c.jid) ? "checked" : "";
+        return `
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 8px;border-radius:8px;background:var(--bg);font-size:0.82rem;">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;flex:1;">
+              <input type="checkbox" data-jid="${escapeHtml(c.jid)}" class="wa-allow-chk" ${checked} style="width:auto;" />
+              <span><strong>${escapeHtml(c.displayName)}</strong> <small style="color:var(--muted);">${c.phone ? "+" + escapeHtml(c.phone) : ""}</small></span>
+            </label>
+          </div>
+        `;
+      }).join("");
+
+      box.querySelectorAll(".wa-allow-chk").forEach(chk => {
+        chk.addEventListener("change", async (ev) => {
+          const jid = ev.target.getAttribute("data-jid");
+          if (ev.target.checked) waAllowedSet.add(jid);
+          else waAllowedSet.delete(jid);
+          await fetch("/api/whatsapp/config", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ allowed_jids: Array.from(waAllowedSet) }),
+          });
+        });
+      });
+    }
+
+    async function loadWaContacts() {
+      const r = await fetch("/api/whatsapp/contacts");
+      const d = await r.json();
+      waContactsCache = d.contacts || [];
+      renderWaContacts();
+    }
+
+    document.getElementById("btnWaReloadContacts").addEventListener("click", loadWaContacts);
+    document.getElementById("waContactSearch").addEventListener("input", renderWaContacts);
+
+    loadConfig();
+    refreshWaStatus(true);
+    setInterval(() => refreshWaStatus(false), 8000);
+  </script>
+</body>
+</html>

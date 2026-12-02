@@ -1,0 +1,27 @@
+# Ambiente Python e caches
+.venv/
+__pycache__/
+*.pyc
+
+# Segredos e variáveis locais
+.env
+.env.*
+!.env.example
+
+# Memória pessoal, Dossiê, DNA de fala, Recados e Foto de Avatar
+knowledge/
+
+# Áudios gerados e logs
+outputs/
+*.wav
+*.ogg
+*.mp3
+*.m4a
+*.log
+
+# Sessões, autenticação e dependências do WhatsApp Bridge
+whatsapp_bridge/node_modules/
+whatsapp_bridge/auth_info/
+whatsapp_bridge/wwebjs_auth/
+whatsapp_bridge/.wwebjs_cache/
+whatsapp_bridge/*cache*.json

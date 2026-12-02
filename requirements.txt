@@ -1,0 +1,6 @@
+google-genai
+fastapi
+uvicorn
+python-multipart
+python-dotenv
+imageio-ffmpeg
