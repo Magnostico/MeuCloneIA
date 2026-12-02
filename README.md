@@ -1,4 +1,4 @@
-# Clone Digital do Magno
+# Clone Digital IA
 
 Plataforma local completa de **Gêmeo Digital de Voz, Memória & WhatsApp** construída com `gemini-3-flash-preview` + `gemini-3.8-flash-tts`.
 
