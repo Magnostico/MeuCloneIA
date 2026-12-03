@@ -85,11 +85,17 @@ def _normalize_tokens(text: str) -> list[str]:
 
 
 def _redact_sensitive_patterns(text: str) -> str:
-    """Deterministic code-level redaction of CPF, RG, CNH, Voter ID, bank accounts, and phone numbers."""
+    """Deterministic code-level redaction of CPF, RG, CNPJ, CEP, emails, bank values, and phone numbers."""
     # CPF
     text = re.sub(r"\b\d{3}\.\d{3}\.\d{3}-\d{2}\b", "[CPF PRIVADO]", text)
-    # CNPJ keep or mask? Mask personal MEI/docs just in case, keep general text readable
-    text = re.sub(r"\b\d{2}\.\d{3}\.\d{3}-\d\b", "[RG PRIVADO]", text)
+    # CNPJ
+    text = re.sub(r"\b\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}\b", "[CNPJ PRIVADO]", text)
+    # RG
+    text = re.sub(r"\b\d{2}\.\d{3}\.\d{3}-[\dXx]\b", "[RG PRIVADO]", text)
+    # CEP
+    text = re.sub(r"\b\d{5}-\d{3}\b", "[CEP PRIVADO]", text)
+    # Emails
+    text = re.sub(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b", "[EMAIL PRIVADO]", text)
     # Phones (+55 21 9xxxx-xxxx or (21) 9xxxx-xxxx)
     text = re.sub(r"(\+\d{2}\s*)?\(?\d{2}\)?\s*9?\d{4}-\d{4}", "[TELEFONE PRIVADO]", text)
     # Currency / exact IRPF amounts
@@ -229,7 +235,17 @@ class KnowledgeBase:
                 return False
             return False
         if audience == "public":
-            if any(k in t for k in ("endereços", "enderecos", "árvore familiar", "arvore familiar")):
+            if any(
+                k in t
+                for k in (
+                    "endereços",
+                    "enderecos",
+                    "árvore familiar",
+                    "arvore familiar",
+                    "contatos e presença",
+                    "contatos e presenca",
+                )
+            ):
                 return False
         return True
 

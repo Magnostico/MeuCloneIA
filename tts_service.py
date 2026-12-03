@@ -4,7 +4,9 @@ import json
 import mimetypes
 import os
 import re
+import socket
 import struct
+import threading
 import time
 from pathlib import Path
 from typing import Any, Iterator
@@ -15,6 +17,24 @@ from google.genai import types
 from pydantic import BaseModel, Field
 
 from knowledge_base import KnowledgeBase
+
+# Force IPv4-first DNS for Google APIs on Windows to prevent ~170s blackhole stalls
+# whenever an ISP drops IPv6 routing across Google's 8 AAAA records.
+_ORIG_GETADDRINFO = socket.getaddrinfo
+
+
+def _ipv4_preferred_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
+    if isinstance(host, str) and host.endswith("googleapis.com") and family in (0, socket.AF_UNSPEC):
+        try:
+            v4 = _ORIG_GETADDRINFO(host, port, socket.AF_INET, type, proto, flags)
+            if v4:
+                return v4
+        except socket.gaierror:
+            pass
+    return _ORIG_GETADDRINFO(host, port, family, type, proto, flags)
+
+
+socket.getaddrinfo = _ipv4_preferred_getaddrinfo
 
 ENV_PATH = Path(__file__).parent / ".env"
 load_dotenv(ENV_PATH)
@@ -53,9 +73,8 @@ DEFAULT_STYLE = CARIOCA_TIMBRE_LOCK
 
 FALLBACK_CHAT_MODELS = [
     "gemini-3-flash-preview",
+    "gemini-2.5-flash",
     "gemini-3.5-flash",
-    "gemini-3.6-flash",
-    "gemini-3.7-flash",
     "gemini-3.8-flash",
 ]
 
@@ -206,17 +225,29 @@ class VoiceCloneService:
         self.system_instruction: str = DEFAULT_SYSTEM_INSTRUCTION
         self.kb = KnowledgeBase()
         self.sessions: dict[str, list[dict[str, str]]] = self.kb.load_sessions()
+        self._client_cache: dict[tuple[str, bool, int | None], genai.Client] = {}
+        self._client_lock = threading.Lock()
 
-    def _make_client(self, fast_retry: bool = True) -> genai.Client:
+    def _make_client(self, fast_retry: bool = True, timeout_s: float | None = None) -> genai.Client:
         if not self.api_key:
             raise ValueError("GEMINI_API_KEY não configurada.")
-        http_opts_kwargs: dict[str, Any] = {"api_version": "v1beta"}
-        if fast_retry:
-            http_opts_kwargs["retry_options"] = types.HttpRetryOptions(attempts=2)
-        return genai.Client(
-            api_key=self.api_key,
-            http_options=types.HttpOptions(**http_opts_kwargs),
-        )
+        timeout_ms = int(timeout_s * 1000) if timeout_s else None
+        cache_key = (self.api_key, fast_retry, timeout_ms)
+        with self._client_lock:
+            cached = self._client_cache.get(cache_key)
+            if cached is not None:
+                return cached
+            http_opts_kwargs: dict[str, Any] = {"api_version": "v1beta"}
+            if timeout_ms:
+                http_opts_kwargs["timeout"] = timeout_ms
+            if fast_retry:
+                http_opts_kwargs["retry_options"] = types.HttpRetryOptions(attempts=2)
+            client = genai.Client(
+                api_key=self.api_key,
+                http_options=types.HttpOptions(**http_opts_kwargs),
+            )
+            self._client_cache[cache_key] = client
+            return client
 
     def save_env(self) -> None:
         lines = [
@@ -741,9 +772,10 @@ class VoiceCloneService:
         voice_id: str | None = None,
         pure_timbre: bool = True,
         temperature: float | None = None,
+        timeout_s: float | None = None,
     ) -> tuple[bytes, str, int]:
         t0 = time.perf_counter()
-        client = self._make_client()
+        client = self._make_client(timeout_s=timeout_s)
         contents, generate_content_config = self._build_tts_request(
             text=text,
             style=style,

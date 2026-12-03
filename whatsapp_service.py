@@ -1,4 +1,5 @@
 import base64
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from datetime import datetime
 import json
 from pathlib import Path
@@ -14,6 +15,7 @@ from google.genai import types
 import imageio_ffmpeg
 from pydantic import BaseModel, Field
 
+from knowledge_base import _redact_sensitive_patterns
 from tts_service import VoiceCloneService
 
 BASE_DIR = Path(__file__).parent
@@ -23,7 +25,18 @@ KNOWLEDGE_DIR.mkdir(exist_ok=True)
 
 WA_CONFIG_PATH = KNOWLEDGE_DIR / "whatsapp_config.json"
 WA_RECADOS_PATH = KNOWLEDGE_DIR / "whatsapp_recados.json"
+WA_LOG_PATH = BASE_DIR / "whatsapp_service.log"
 BRIDGE_BASE_URL = "http://127.0.0.1:8001"
+
+
+def wa_log(msg: str) -> None:
+    line = f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] {msg}"
+    print(f"[WhatsApp] {line}", flush=True)
+    try:
+        with WA_LOG_PATH.open("a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+    except Exception:
+        pass
 
 
 class WhatsAppDecision(BaseModel):
@@ -32,14 +45,14 @@ class WhatsAppDecision(BaseModel):
     )
     should_reply_audio: bool = Field(
         description=(
-            "True quando devemos enviar resposta em áudio (saudação inicial, resposta a pergunta ou confirmação do recado). "
-            "False APENAS quando o contato já deixou o recado antes e mandou só um agradecimento final curto ('valeu', 'obrigado', 'ok', '👍') para não gerar loop."
+            "True na grande maioria dos casos (saudação, pergunta, conversa, recado). "
+            "False APENAS quando a conversa já terminou e o contato mandou só um encerramento curto ('valeu', 'obrigado', 'ok', '👍') para não gerar loop."
         )
     )
     reply_text: str = Field(
         description=(
-            "Fala natural em português carioca (2 a 3 frases curtas, estilo áudio real de WhatsApp, sem markdown e sem emojis) "
-            "se apresentando como o clone digital do Magno, avisando que vai avisar ao Magno e convidando a deixar recado (ou confirmando o recado anotado)."
+            "Fala natural em português carioca (curta, estilo áudio real de WhatsApp, sem markdown e sem emojis). "
+            "Na primeira mensagem: se apresenta como o clone digital do Magno. Nas seguintes: RESPONDE de verdade ao que foi dito/perguntado, continuando a conversa."
         )
     )
     has_recado: bool = Field(
@@ -127,6 +140,12 @@ class WhatsAppManager:
         self.human_takeover_until: dict[str, float] = {}
         self.pending_batches: dict[str, list[dict[str, Any]]] = {}
         self.debounce_timers: dict[str, threading.Timer] = {}
+        # Per-contact lock so replies go out in order (never two at once for the same chat)
+        self.contact_locks: dict[str, threading.Lock] = {}
+        # Backup guard ONLY for voice echoes while /send-voice is actively in flight
+        self.bot_sending_voice_until: dict[str, float] = {}
+        self._ai_pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="wa-ai")
+        self._tts_pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="wa-tts")
         self._lock = threading.Lock()
         self._spawn_lock = threading.Lock()
 
@@ -324,7 +343,14 @@ class WhatsAppManager:
             return {"ok": True, "command": cmd}
 
         if action == "takeover" and target_jid:
-            # Cancel any pending 4s debounce audio for this contact immediately!
+            msg_type = (payload.get("msgType") or "").lower()
+            # Ignore ONLY voice/audio echoes while /send-voice is actively running;
+            # Magno's manual text messages ALWAYS trigger takeover immediately!
+            if msg_type in ("ptt", "audio") and self.bot_sending_voice_until.get(target_jid, 0.0) > time.time():
+                wa_log(f"Ignorado eco de áudio do próprio clone em {target_jid}")
+                return {"ok": True, "ignored": "bot_echo"}
+            wa_log(f"Magno assumiu manualmente a conversa {target_jid} ({msg_type or 'msg'}) — clone pausado 2h nesse chat")
+            # Cancel any pending debounce audio for this contact immediately!
             with self._lock:
                 self.pending_batches.pop(target_jid, None)
                 t = self.debounce_timers.pop(target_jid, None)
@@ -341,42 +367,53 @@ class WhatsAppManager:
         return {"ok": False}
 
     # --------- Incoming Webhook & Auto-Attendant ---------
-    def _is_contact_allowed(self, jid: str, phone: str) -> bool:
+    def _contact_block_reason(self, jid: str, phone: str) -> Optional[str]:
         if not self.config.get("enabled", False):
-            return False
+            return "disabled"
 
         norm_jid = jid.strip()
-        # Check if Magno manually took over this chat from his phone!
         takeover_exp = self.human_takeover_until.get(norm_jid, 0.0)
         if takeover_exp > time.time():
-            return False
+            return "human_takeover"
         blocked = set(self.config.get("blocked_jids", []))
         if norm_jid in blocked or (phone and any(phone in b for b in blocked)):
-            return False
+            return "blocked"
 
         mode = self.config.get("filter_mode", "all_private")
         if mode == "allowlist":
             allowed = set(self.config.get("allowed_jids", []))
-            return norm_jid in allowed or (phone and any(phone in a for a in allowed))
-        return True
+            if not (norm_jid in allowed or (phone and any(phone in a for a in allowed))):
+                return "not_in_allowlist"
+        return None
+
+    def _is_contact_allowed(self, jid: str, phone: str) -> bool:
+        return self._contact_block_reason(jid, phone) is None
 
     def handle_incoming_webhook(self, event: dict[str, Any]) -> dict[str, Any]:
         jid = event.get("jid", "")
         phone = event.get("phone", "")
-        if not jid or not self._is_contact_allowed(jid, phone):
-            return {"queued": False, "reason": "disabled_or_filtered"}
+        name = event.get("name") or phone or jid
+        kind = event.get("kind", "text")
+        if not jid:
+            return {"queued": False, "reason": "missing_jid"}
+        reason = self._contact_block_reason(jid, phone)
+        if reason:
+            wa_log(f"Mensagem ({kind}) de {name} ignorada: {reason}")
+            return {"queued": False, "reason": reason}
 
+        # Audio messages don't need a long multi-bubble merge wait -> respond snappily!
+        delay_s = 1.2 if kind == "audio" else 2.2
         with self._lock:
             self.pending_batches.setdefault(jid, []).append(event)
             old_timer = self.debounce_timers.pop(jid, None)
             if old_timer:
                 old_timer.cancel()
-            # Wait 4.0s to group consecutive short WhatsApp messages into a single natural voice reply
-            timer = threading.Timer(4.0, self._process_contact_batch, args=(jid,))
+            timer = threading.Timer(delay_s, self._process_contact_batch, args=(jid,))
             timer.daemon = True
             self.debounce_timers[jid] = timer
             timer.start()
 
+        wa_log(f"Recebido ({kind}) de {name} — aguardando {delay_s:.1f}s")
         return {"queued": True}
 
     def _extract_spoken_name(self, raw_name: str, phone: str) -> str:
@@ -390,11 +427,69 @@ class WhatsAppManager:
 
     def _process_contact_batch(self, jid: str) -> None:
         with self._lock:
-            batch = self.pending_batches.pop(jid, [])
-            self.debounce_timers.pop(jid, None)
+            contact_lock = self.contact_locks.setdefault(jid, threading.Lock())
+        # Serialize per contact: if a reply is still being generated, the next batch waits its turn
+        with contact_lock:
+            with self._lock:
+                batch = self.pending_batches.pop(jid, [])
+                self.debounce_timers.pop(jid, None)
+            if not batch:
+                return
+            # Magno may have taken over while we were waiting
+            if not self._is_contact_allowed(jid, batch[-1].get("phone", "")):
+                wa_log(f"Lote descartado para {jid}: clone pausado/assumido.")
+                return
+            self._process_batch_locked(jid, batch)
 
-        if not batch:
+    def _send_recording_state(self, jid: str) -> None:
+        try:
+            self._bridge_request("POST", "/recording", {"jid": jid}, timeout=2.5)
+        except Exception:
+            pass
+
+    def _send_voice_reply(self, jid: str, text: str) -> None:
+        """Sends the reply as a voice note; if Google TTS is slow (> TTS_DEADLINE_S), sends TEXT instead right away."""
+        TTS_DEADLINE_S = 25.0
+        t0 = time.perf_counter()
+        future = self._tts_pool.submit(
+            self.voice_service.synthesize_speech, text=text, pure_timbre=True, timeout_s=TTS_DEADLINE_S
+        )
+        wav_bytes = b""
+        try:
+            wav_bytes, _, _ = future.result(timeout=TTS_DEADLINE_S)
+            wa_log(f"TTS ok em {int((time.perf_counter()-t0)*1000)} ms")
+        except FuturesTimeout:
+            future.cancel()
+            wa_log(f"TTS lento (> {TTS_DEADLINE_S:.0f}s) — enviando resposta em TEXTO para {jid}")
+        except Exception as exc:
+            wa_log(f"TTS falhou: {exc} — enviando resposta em TEXTO para {jid}")
+
+        # Re-check if Magno manually took over while TTS was generating!
+        if self.human_takeover_until.get(jid, 0.0) > time.time():
+            wa_log(f"Envio cancelado para {jid}: Magno assumiu a conversa durante a geração.")
             return
+
+        if not wav_bytes:
+            self._bridge_request("POST", "/send-text", {"jid": jid, "text": text}, timeout=20.0)
+            wa_log(f"Resposta em texto entregue para {jid}")
+            return
+
+        ogg_bytes = wav_to_whatsapp_ogg(wav_bytes)
+        self.bot_sending_voice_until[jid] = time.time() + 60.0
+        try:
+            t0 = time.perf_counter()
+            self._bridge_request(
+                "POST",
+                "/send-voice",
+                {"jid": jid, "oggBase64": base64.b64encode(ogg_bytes).decode("ascii")},
+                timeout=45.0,
+            )
+            wa_log(f"Áudio entregue ao WhatsApp em {int((time.perf_counter()-t0)*1000)} ms")
+        finally:
+            self.bot_sending_voice_until[jid] = time.time() + 2.0
+
+    def _process_batch_locked(self, jid: str, batch: list[dict[str, Any]]) -> None:
+        t_start = time.perf_counter()
 
         # Reset conversation session if > 2 hours since last message from this contact
         now_ts = time.time()
@@ -408,31 +503,38 @@ class WhatsAppManager:
         spoken_first_name = self._extract_spoken_name(raw_name, phone)
         contact_label = raw_name if raw_name and raw_name != "Contato" else (f"+{phone}" if phone else jid)
 
+        # Immediately show "gravando áudio..." on WhatsApp so the contact knows the clone is alive!
+        threading.Thread(target=self._send_recording_state, args=(jid,), daemon=True).start()
+
         try:
-            decision = self._generate_whatsapp_decision(jid, spoken_first_name, contact_label, batch)
+            t0 = time.perf_counter()
+            ai_future = self._ai_pool.submit(
+                self._generate_whatsapp_decision, jid, spoken_first_name, contact_label, batch
+            )
+            decision = ai_future.result(timeout=28.0)
+            wa_log(
+                f"IA respondeu {contact_label} em {int((time.perf_counter()-t0)*1000)} ms "
+                f"(audio={decision.should_reply_audio}, recado={decision.has_recado})"
+            )
+        except FuturesTimeout:
+            wa_log(f"Timeout IA (>28s) para {contact_label} — liberando trava para próximas mensagens.")
+            return
         except Exception as exc:
-            print(f"[WhatsAppManager] Erro IA para {jid}: {exc}")
+            wa_log(f"Erro IA para {jid}: {exc}")
+            return
+
+        # Re-check if Magno manually took over while AI was thinking!
+        if self.human_takeover_until.get(jid, 0.0) > time.time():
+            wa_log(f"Resposta cancelada para {contact_label}: Magno assumiu a conversa.")
             return
 
         # 1. Send voice note FIRST to the contact so nothing delays the audio reply!
         if decision.should_reply_audio and decision.reply_text.strip():
             try:
-                wav_bytes, _, _ = self.voice_service.synthesize_speech(
-                    text=decision.reply_text,
-                    pure_timbre=True,
-                )
-                ogg_bytes = wav_to_whatsapp_ogg(wav_bytes)
-                self._bridge_request(
-                    "POST",
-                    "/send-voice",
-                    {
-                        "jid": jid,
-                        "oggBase64": base64.b64encode(ogg_bytes).decode("ascii"),
-                    },
-                    timeout=45.0,
-                )
+                self._send_voice_reply(jid, decision.reply_text)
             except Exception as exc:
-                print(f"[WhatsAppManager] Erro ao enviar áudio PTT para {jid}: {exc}")
+                wa_log(f"Erro ao enviar áudio PTT para {jid}: {exc}")
+        wa_log(f"Ciclo completo para {contact_label}: {int((time.perf_counter()-t_start)*1000)} ms")
 
         # 2. Save recado / contact ping and send summary note to Magno's own chat
         contact_name = contact_label
@@ -493,12 +595,14 @@ class WhatsAppManager:
         full_name: str,
         batch: list[dict[str, Any]],
     ) -> WhatsAppDecision:
-        client = self.voice_service._make_client()
+        client = self.voice_service._make_client(timeout_s=25.0)
         history = self.contact_histories.get(jid, [])
         is_first_turn = len(history) == 0
 
         dna = self.voice_service.kb.get_speaking_dna()
-        safe_bio = self.voice_service.kb.get_context(audience="public")
+        query_hint = " ".join(item.get("text", "") for item in batch if item.get("text")).strip()
+        safe_bio = self.voice_service.kb.get_context(query=query_hint or None, audience="public", top_k=5)
+        living_mem = _redact_sensitive_patterns(self.voice_service.kb.get_living_memories())
         away_note = self.config.get("away_note", "")
 
         name_hint = (
@@ -512,26 +616,36 @@ class WhatsAppManager:
             "REGRAS OBRIGATÓRIAS:\n"
             "1) NUNCA se chame de 'Magno IA'. Apresente-se cordialmente dizendo que é 'o clone digital do Magno'.\n"
             "2) Sotaque e fraseado carioca cordial e natural do Rio de Janeiro, "
-            "sem gírias paulistas ('meu', 'daora'), sem markdown, sem asteriscos e sem emojis no `reply_text` (pois será falado em áudio!).\n"
+            "com pontuação normal (vírgulas, pontos e interrogações) para dar ritmo natural à voz, "
+            "mas sem gírias paulistas ('meu', 'daora'), sem markdown, sem asteriscos e sem emojis no `reply_text` (pois será falado em áudio!).\n"
             f"3) Contexto atual do Magno: {away_note}\n"
             f"4) {name_hint}\n"
-            "5) Se for a PRIMEIRA mensagem dessa conversa (`primeira_interacao=True`), você DEVE incluir estes 4 pontos de forma fluida e cordial:\n"
+            "5) Se for a PRIMEIRA mensagem dessa conversa (`primeira_interacao=True`), inclua de forma fluida e cordial:\n"
             "   (a) cumprimentar falando o nome da pessoa (se disponível);\n"
             "   (b) dizer cordialmente quem é ('aqui é o clone digital do Magno');\n"
-            "   (c) dizer que vai falar/avisar ao Magno que ela entrou em contato;\n"
-            "   (d) dizer que, se ela quiser adiantar o assunto, pode deixar a mensagem ou recado com você por aqui mesmo (em texto ou áudio) — "
-            "e se ela JÁ tiver dito o assunto nessa primeira mensagem, confirme que já anotou e se quiser acrescentar algo é só falar!\n"
-            "6) Se nas mensagens seguintes a pessoa deixar um recado ou assunto: confirme cordialmente pelo nome que anotou tudo "
-            "e que vai passar pro Magno, preenchendo `has_recado=True` e `recado_summary`.\n"
-            "7) Se a pessoa já deixou o recado antes e agora mandou apenas um encerramento curto ('valeu', 'obrigado', 'beleza', 'ok'), "
-            "defina `should_reply_audio=False` para não ficar mandando áudios repetitivos!\n"
-            "8) Mantenha o `reply_text` curto e agradável (2 a 3 frases, ~8 a 15 segundos de áudio).\n\n"
+            "   (c) dizer que vai avisar ao Magno que ela entrou em contato;\n"
+            "   (d) dizer que, se quiser adiantar o assunto, pode deixar recado ou bater um papo com você por aqui mesmo (texto ou áudio).\n"
+            "   Se ela JÁ fez uma pergunta nessa primeira mensagem, responda a pergunta também (seguindo as regras 6 e 7).\n"
+            "6) CONVERSA DE VERDADE (mensagens seguintes): NÃO se apresente de novo e NÃO repita o texto de boas-vindas! "
+            "Continue a conversa naturalmente como o Magno conversaria: responda perguntas, comente, brinque, dê opinião, ajude e explique coisas "
+            "(tecnologia, cotidiano, dúvidas gerais, assuntos públicos sobre o Magno que estejam nas informações seguras abaixo). "
+            "Você DEVE continuar conversando normalmente com o contato até o Magno assumir a conversa.\n"
+            "7) PRIVACIDADE ABSOLUTA: NUNCA revele dados sensíveis (CPF, RG, CNPJ, documentos, senhas, endereço residencial, dinheiro/salário/finanças, "
+            "saúde/médico, e-mails privados, telefone de terceiros, dados de familiares ou localização em tempo real). "
+            "Se pedirem algo sensível, recuse com simpatia dizendo que por segurança você não compartilha dados privados. "
+            "E NUNCA invente fatos sobre a agenda ou vida atual do Magno (ex.: 'onde ele está agora', 'vai trabalhar amanhã') "
+            "que não estejam abaixo: diga com naturalidade que isso você vai confirmar com ele e anote como recado (`has_recado=True`), mantendo o papo vivo.\n"
+            "8) Quando a pessoa deixar um recado, pedido ou pergunta que só o Magno pode responder, preencha `has_recado=True` e `recado_summary`.\n"
+            "9) Só defina `should_reply_audio=False` quando a conversa claramente acabou e a pessoa mandou apenas um encerramento seco sem pergunta "
+            "('valeu', 'obrigado', 'ok', 'tchau', '👍'). Se houver QUALQUER pergunta, comentário ou assunto novo, SEMPRE responda (`should_reply_audio=True`).\n"
+            "10) Mantenha o `reply_text` fluido e direto (1 a 3 frases curtas, ~5 a 14 segundos de áudio); só alongue se pedirem explicação detalhada.\n\n"
             f"=== DNA DE FALA ===\n{dna}\n\n"
-            f"=== INFORMAÇÕES PÚBLICAS SEGURAS DO MAGNO ===\n{safe_bio[:8000]}"
+            f"=== MEMÓRIAS RECENTES SEGURAS ===\n{living_mem[:1800]}\n\n"
+            f"=== INFORMAÇÕES PÚBLICAS SEGURAS DO MAGNO ===\n{safe_bio[:6000]}"
         )
 
         contents: list[types.Content] = []
-        for h in history[-6:]:
+        for h in history[-12:]:
             contents.append(types.Content(role="user", parts=[types.Part(text=h["user"])]))
             contents.append(types.Content(role="model", parts=[types.Part(text=h["model"])]))
 
@@ -549,9 +663,16 @@ class WhatsAppManager:
         for item in batch:
             if item.get("kind") == "audio" and item.get("audioBase64"):
                 raw_audio = base64.b64decode(item["audioBase64"])
-                wav_in = any_audio_to_wav(raw_audio)
-                user_parts.append(types.Part.from_bytes(data=wav_in, mime_type="audio/wav"))
-                user_parts.append(types.Part(text="[Áudio de voz enviado pelo contato acima]"))
+                raw_mime = (item.get("mimeType") or "audio/ogg").split(";")[0].strip().lower()
+                # Gemini 3 Flash natively accepts WhatsApp Opus audio/ogg directly (~12x smaller & faster than WAV!)
+                if raw_mime in ("audio/ogg", "audio/mpeg", "audio/mp3", "audio/wav", "audio/mp4", "audio/aac", "audio/webm"):
+                    audio_bytes_for_ai = raw_audio
+                    audio_mime_for_ai = raw_mime
+                else:
+                    audio_bytes_for_ai = any_audio_to_wav(raw_audio)
+                    audio_mime_for_ai = "audio/wav"
+                user_parts.append(types.Part.from_bytes(data=audio_bytes_for_ai, mime_type=audio_mime_for_ai))
+                user_parts.append(types.Part(text="[Áudio de voz enviado pelo contato acima — ouça e responda diretamente]"))
             elif item.get("text"):
                 text_snippets.append(item["text"])
                 user_parts.append(types.Part(text=f"Texto: {item['text']}"))

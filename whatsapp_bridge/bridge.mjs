@@ -41,7 +41,46 @@ let latestQrDataUrl = null;
 let meInfo = null;
 let cachedContacts = [];
 const botSentIds = new Set();
-let lastBotSendTs = 0;
+// Precise per-chat, per-type tracking so clone messages NEVER cause false takeovers
+// while Magno's own manual messages ALWAYS trigger takeover immediately!
+const inFlightVoiceChats = new Map(); // jid -> count
+const recentVoiceUntil = new Map();   // jid -> timestamp ms
+const inFlightTextChats = new Map();  // jid -> count
+const recentTextKeys = new Map();     // `${jid}|${body}` -> timestamp ms
+
+function incMap(map, key, delta) {
+  if (!key) return;
+  const next = (map.get(key) || 0) + delta;
+  if (next <= 0) map.delete(key);
+  else map.set(key, next);
+}
+
+function isBotVoiceEcho(jid) {
+  if (!jid) return false;
+  if ((inFlightVoiceChats.get(jid) || 0) > 0) return true;
+  return (recentVoiceUntil.get(jid) || 0) > Date.now();
+}
+
+function isBotTextEcho(jid, body) {
+  if (!jid) return false;
+  if ((inFlightTextChats.get(jid) || 0) > 0) return true;
+  const key = `${jid}|${(body || "").trim()}`;
+  const exp = recentTextKeys.get(key) || 0;
+  if (exp > Date.now()) return true;
+  if (exp > 0) recentTextKeys.delete(key);
+  return false;
+}
+
+function cleanStaleChromeLocks() {
+  const sessionDir = path.join(AUTH_DIR, "session");
+  for (const name of ["SingletonLock", "SingletonCookie", "SingletonSocket"]) {
+    const p = path.join(sessionDir, name);
+    try {
+      if (fs.existsSync(p)) fs.unlinkSync(p);
+    } catch (_) {}
+  }
+}
+
 const PYTHON_OWNER_URL = "http://127.0.0.1:8000/api/whatsapp/owner-action";
 
 function normalizeTargetJid(jid) {
@@ -88,6 +127,7 @@ async function startWhatsApp() {
   isInitializing = true;
   connectionState = "connecting";
   logLine("Starting official Chrome WhatsApp Web client...");
+  cleanStaleChromeLocks();
 
   const execPath = findBrowserExecutable();
   waClient = new Client({
@@ -152,13 +192,24 @@ async function startWhatsApp() {
       if (!msg || !msg.fromMe) return;
       const msgId = msg.id?._serialized || "";
       if (botSentIds.has(msgId)) return;
-      // Extra guard in case ID arrives slightly before/after sendMessage resolves
-      if (Date.now() - lastBotSendTs < 1800) return;
 
       const toJid = msg.to || "";
       if (!toJid || toJid === "status@broadcast" || toJid.endsWith("@g.us")) return;
 
-      const textBody = (msg.body || "").trim().toLowerCase();
+      const msgType = msg.type || "";
+      const rawBody = (msg.body || "").trim();
+
+      // Filter ONLY exact echoes of the clone's own outgoing voice note or text message!
+      if ((msgType === "ptt" || msgType === "audio") && isBotVoiceEcho(toJid)) {
+        if (msgId) botSentIds.add(msgId);
+        return;
+      }
+      if (msgType === "chat" && isBotTextEcho(toJid, rawBody)) {
+        if (msgId) botSentIds.add(msgId);
+        return;
+      }
+
+      const textBody = rawBody.toLowerCase();
 
       // Remote phone commands (#pausar, #ativar, #status) in self-chat or any chat!
       if (["#pausar", "#parar", "#off", "#ativar", "#ligar", "#on", "#status"].includes(textBody)) {
@@ -188,11 +239,11 @@ async function startWhatsApp() {
       // If Magno manually messaged a contact (not self-chat), pause clone in that chat for 2h!
       const toPhone = toJid.split("@")[0];
       if (meInfo?.phone && toPhone !== meInfo.phone && toJid !== meInfo?.jid) {
-        logLine(`Human takeover detected: Magno replied manually in ${toJid}`);
+        logLine(`Human takeover detected: Magno replied manually (${msgType}) in ${toJid}`);
         await fetch(PYTHON_OWNER_URL, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "takeover", jid: toJid }),
+          body: JSON.stringify({ action: "takeover", jid: toJid, msgType }),
         });
       }
     } catch (_) {}
@@ -230,9 +281,16 @@ async function startWhatsApp() {
       logLine(`Incoming WhatsApp message from ${fromJid} (${displayName}): type=${msg.type}`);
 
       if (msg.hasMedia && (msg.type === "ptt" || msg.type === "audio")) {
-        const media = await msg.downloadMedia();
+        let media = null;
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          try {
+            media = await msg.downloadMedia();
+            if (media && media.data) break;
+          } catch (_) {}
+          await new Promise((r) => setTimeout(r, 500));
+        }
         if (media && media.data) {
-          await fetch(PYTHON_WEBHOOK_URL, {
+          const resp = await fetch(PYTHON_WEBHOOK_URL, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -246,9 +304,15 @@ async function startWhatsApp() {
               timestamp: msg.timestamp || Math.floor(Date.now() / 1000),
             }),
           });
+          const body = await resp.json().catch(() => ({}));
+          if (!body.queued) {
+            logLine(`Webhook audio ignored for ${fromJid}: ${body.reason || resp.status}`);
+          }
+        } else {
+          logLine(`Failed to download incoming audio media from ${fromJid} (${displayName})`);
         }
       } else if (msg.body && msg.body.trim()) {
-        await fetch(PYTHON_WEBHOOK_URL, {
+        const resp = await fetch(PYTHON_WEBHOOK_URL, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -261,6 +325,10 @@ async function startWhatsApp() {
             timestamp: msg.timestamp || Math.floor(Date.now() / 1000),
           }),
         });
+        const body = await resp.json().catch(() => ({}));
+        if (!body.queued) {
+          logLine(`Webhook text ignored for ${fromJid}: ${body.reason || resp.status}`);
+        }
       }
     } catch (err) {
       logLine(`Error on incoming message: ${err.message}`);
@@ -319,7 +387,23 @@ app.get("/contacts", async (_req, res) => {
   res.json({ contacts: cachedContacts });
 });
 
+app.post("/recording", async (req, res) => {
+  try {
+    if (!waClient || connectionState !== "connected") {
+      return res.json({ ok: false });
+    }
+    const targetJid = normalizeTargetJid(req.body?.jid || "");
+    if (!targetJid) return res.json({ ok: false });
+    const chat = await waClient.getChatById(targetJid);
+    await chat.sendStateRecording();
+    res.json({ ok: true });
+  } catch (_) {
+    res.json({ ok: false });
+  }
+});
+
 app.post("/send-voice", async (req, res) => {
+  let trackedJids = [];
   try {
     if (!waClient || connectionState !== "connected") {
       return res.status(503).json({ error: "WhatsApp não está conectado." });
@@ -330,46 +414,86 @@ app.post("/send-voice", async (req, res) => {
     }
 
     const targetJid = normalizeTargetJid(jid);
+    trackedJids = [targetJid];
+    let canonicalJid = targetJid;
     try {
       const chat = await waClient.getChatById(targetJid);
+      if (chat?.id?._serialized && chat.id._serialized !== targetJid) {
+        canonicalJid = chat.id._serialized;
+        trackedJids.push(canonicalJid);
+      }
       await chat.sendStateRecording();
-      await new Promise((r) => setTimeout(r, 1100));
     } catch (_) {}
 
-    lastBotSendTs = Date.now();
+    for (const tj of trackedJids) incMap(inFlightVoiceChats, tj, 1);
+
     const media = new MessageMedia("audio/ogg; codecs=opus", oggBase64, "clone_voz.ogg");
-    const sent = await waClient.sendMessage(targetJid, media, {
+    const sent = await waClient.sendMessage(canonicalJid, media, {
       sendAudioAsVoice: true,
     });
     if (sent?.id?._serialized) botSentIds.add(sent.id._serialized);
-    lastBotSendTs = Date.now();
+    if (sent?.to && !trackedJids.includes(sent.to)) trackedJids.push(sent.to);
 
-    logLine(`VOICE NOTE SENT OK to ${targetJid} id=${sent?.id?._serialized || "ok"}`);
+    logLine(`VOICE NOTE SENT OK to ${canonicalJid} id=${sent?.id?._serialized || "ok"}`);
     res.json({ ok: true, id: sent?.id?._serialized || null });
   } catch (err) {
     logLine(`send-voice error: ${err.message}`);
     res.status(500).json({ error: err.message });
+  } finally {
+    const exp = Date.now() + 4000;
+    for (const tj of trackedJids) {
+      incMap(inFlightVoiceChats, tj, -1);
+      recentVoiceUntil.set(tj, exp);
+    }
   }
 });
 
 app.post("/send-text", async (req, res) => {
+  let trackedJids = [];
+  const rawText = String(req.body?.text || "").trim();
   try {
     if (!waClient || connectionState !== "connected") {
       return res.status(503).json({ error: "WhatsApp não está conectado." });
     }
     const { jid, text } = req.body;
     const targetJid = normalizeTargetJid(jid);
-    lastBotSendTs = Date.now();
-    const sent = await waClient.sendMessage(targetJid, text);
+    trackedJids = [targetJid];
+    let canonicalJid = targetJid;
+    try {
+      const chat = await waClient.getChatById(targetJid);
+      if (chat?.id?._serialized && chat.id._serialized !== targetJid) {
+        canonicalJid = chat.id._serialized;
+        trackedJids.push(canonicalJid);
+      }
+    } catch (_) {}
+
+    for (const tj of trackedJids) incMap(inFlightTextChats, tj, 1);
+    const sent = await waClient.sendMessage(canonicalJid, text);
     if (sent?.id?._serialized) botSentIds.add(sent.id._serialized);
-    lastBotSendTs = Date.now();
-    logLine(`TEXT SENT OK to ${targetJid}`);
+    if (sent?.to && !trackedJids.includes(sent.to)) trackedJids.push(sent.to);
+
+    logLine(`TEXT SENT OK to ${canonicalJid}`);
     res.json({ ok: true, id: sent?.id?._serialized || null });
   } catch (err) {
     logLine(`send-text error: ${err.message}`);
     res.status(500).json({ error: err.message });
+  } finally {
+    const exp = Date.now() + 4000;
+    for (const tj of trackedJids) {
+      incMap(inFlightTextChats, tj, -1);
+      recentTextKeys.set(`${tj}|${rawText}`, exp);
+    }
   }
 });
+
+async function gracefulExit() {
+  try {
+    if (waClient) await waClient.destroy();
+  } catch (_) {}
+  process.exit(0);
+}
+process.on("SIGINT", gracefulExit);
+process.on("SIGTERM", gracefulExit);
 
 app.post("/shutdown", async (_req, res) => {
   res.json({ ok: true });
