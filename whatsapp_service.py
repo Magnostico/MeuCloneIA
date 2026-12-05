@@ -144,10 +144,24 @@ class WhatsAppManager:
         self.contact_locks: dict[str, threading.Lock] = {}
         # Backup guard ONLY for voice echoes while /send-voice is actively in flight
         self.bot_sending_voice_until: dict[str, float] = {}
+        self._last_billing_alert_ts: float = 0.0
         self._ai_pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="wa-ai")
         self._tts_pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="wa-tts")
         self._lock = threading.Lock()
         self._spawn_lock = threading.Lock()
+        self._stop_event = threading.Event()
+        self._supervisor_thread = threading.Thread(
+            target=self._bridge_supervisor_loop, daemon=True, name="wa-bridge-supervisor"
+        )
+        self._supervisor_thread.start()
+
+    def _bridge_supervisor_loop(self) -> None:
+        """Relança automaticamente o bridge.mjs caso ele feche/trave mesmo com o navegador fechado."""
+        while not self._stop_event.wait(60.0):
+            try:
+                self.ensure_bridge_running()
+            except Exception as exc:
+                wa_log(f"Supervisor bridge erro: {exc}")
 
     def _load_config(self) -> dict[str, Any]:
         default_cfg = {
@@ -251,6 +265,7 @@ class WhatsAppManager:
                     continue
 
     def stop_bridge(self) -> None:
+        self._stop_event.set()
         try:
             self._bridge_request("POST", "/shutdown", {}, timeout=3.0)
         except Exception:
@@ -521,6 +536,9 @@ class WhatsAppManager:
             return
         except Exception as exc:
             wa_log(f"Erro IA para {jid}: {exc}")
+            err_s = str(exc)
+            if "402" in err_s or "RESOURCE_EXHAUSTED" in err_s or "prepayment credits" in err_s.lower():
+                self._notify_billing_alert(contact_label)
             return
 
         # Re-check if Magno manually took over while AI was thinking!
@@ -566,6 +584,25 @@ class WhatsAppManager:
             self.recados.insert(0, ping_item)
             self._save_recados()
             self._notify_magno_self(ping_item, is_initial_ping=True)
+
+    def _notify_billing_alert(self, contact_name: str) -> None:
+        now = time.time()
+        if now - self._last_billing_alert_ts < 1800:
+            return
+        self._last_billing_alert_ts = now
+        try:
+            st = self._bridge_request("GET", "/status", timeout=3.0)
+            me_jid = (st.get("me") or {}).get("jid")
+            if not me_jid:
+                return
+            msg = (
+                "⚠️ *Alerta do seu Clone Digital*\n"
+                f"Não consegui responder *{contact_name}* porque os créditos da API do Google (AI Studio) acabaram (erro 402).\n"
+                "Recarregue em: https://ai.studio/projects"
+            )
+            self._bridge_request("POST", "/send-text", {"jid": me_jid, "text": msg}, timeout=10.0)
+        except Exception:
+            pass
 
     def _notify_magno_self(self, item: dict[str, Any], is_initial_ping: bool = False) -> None:
         if not self.config.get("notify_self", True):

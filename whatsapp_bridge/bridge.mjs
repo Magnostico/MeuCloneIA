@@ -36,11 +36,95 @@ function logLine(msg) {
 
 let waClient = null;
 let isInitializing = false;
+let isRestarting = false;
+let isShuttingDown = false;
+let manualLogout = false;
 let connectionState = "disconnected"; // disconnected | connecting | qr | connected
+let lastWaState = "NONE";
 let latestQrDataUrl = null;
 let meInfo = null;
 let cachedContacts = [];
+let connectingSince = 0;
+let lastHealthOkAt = 0;
+let consecutiveHealthFails = 0;
+let reconnectCount = 0;
+let reconnectAttempts = 0;
+let reconnectTimer = null;
+let lastWatchdogTick = Date.now();
 const botSentIds = new Set();
+
+function rememberBotSentId(id) {
+  if (!id) return;
+  botSentIds.add(id);
+  if (botSentIds.size > 1000) {
+    const first = botSentIds.values().next().value;
+    if (first) botSentIds.delete(first);
+  }
+}
+
+function withTimeout(promise, ms, label) {
+  let timer = null;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${label} timeout (${ms}ms)`)), ms);
+    }),
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+function hasSavedSession() {
+  return fs.existsSync(path.join(AUTH_DIR, "session"));
+}
+
+async function destroyClientSafely() {
+  const client = waClient;
+  waClient = null;
+  if (!client) return;
+  try {
+    await withTimeout(client.destroy(), 10000, "client.destroy");
+  } catch (err) {
+    logLine(`destroyClientSafely warning: ${err.message}`);
+    try {
+      const proc = client.pupBrowser?.process?.();
+      if (proc && !proc.killed) proc.kill("SIGKILL");
+    } catch (_) {}
+  }
+}
+
+function scheduleReconnect(reason) {
+  if (isShuttingDown || manualLogout) return;
+  if (reconnectTimer) return;
+  const delaysMs = [8000, 20000, 45000, 60000];
+  const delay = delaysMs[Math.min(reconnectAttempts, delaysMs.length - 1)];
+  reconnectAttempts += 1;
+  logLine(`Auto-reconnect scheduled in ${Math.round(delay / 1000)}s (reason=${reason}, attempt=${reconnectAttempts})`);
+  reconnectTimer = setTimeout(async () => {
+    reconnectTimer = null;
+    await restartWhatsApp(reason);
+  }, delay);
+}
+
+async function restartWhatsApp(reason) {
+  if (isShuttingDown || manualLogout || isRestarting) return;
+  isRestarting = true;
+  reconnectCount += 1;
+  logLine(`Restarting WhatsApp Web client (reason=${reason}, totalReconnects=${reconnectCount})...`);
+  try {
+    isInitializing = false;
+    connectionState = "disconnected";
+    lastWaState = "RESTARTING";
+    latestQrDataUrl = null;
+    meInfo = null;
+    consecutiveHealthFails = 0;
+    await destroyClientSafely();
+    await new Promise((r) => setTimeout(r, 1500));
+  } finally {
+    isRestarting = false;
+  }
+  await startWhatsApp();
+}
 // Precise per-chat, per-type tracking so clone messages NEVER cause false takeovers
 // while Magno's own manual messages ALWAYS trigger takeover immediately!
 const inFlightVoiceChats = new Map(); // jid -> count
@@ -121,16 +205,24 @@ async function refreshContactsList() {
 }
 
 async function startWhatsApp() {
+  if (isShuttingDown || isRestarting) return;
   if (isInitializing || (waClient && (connectionState === "connected" || connectionState === "qr"))) {
     return;
   }
+  manualLogout = false;
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
   isInitializing = true;
+  connectingSince = Date.now();
   connectionState = "connecting";
+  lastWaState = "INITIALIZING";
   logLine("Starting official Chrome WhatsApp Web client...");
   cleanStaleChromeLocks();
 
   const execPath = findBrowserExecutable();
-  waClient = new Client({
+  const client = new Client({
     authStrategy: new LocalAuth({ dataPath: AUTH_DIR }),
     puppeteer: {
       executablePath: execPath,
@@ -140,55 +232,96 @@ async function startWhatsApp() {
         "--disable-setuid-sandbox",
         "--disable-dev-shm-usage",
         "--disable-gpu",
+        "--disable-background-timer-throttling",
+        "--disable-backgrounding-occluded-windows",
+        "--disable-renderer-backgrounding",
+        "--disable-features=CalculateNativeWinOcclusion",
+        "--disable-ipc-flooding-protection",
       ],
     },
   });
+  waClient = client;
 
-  waClient.on("qr", async (qr) => {
+  client.on("qr", async (qr) => {
+    if (waClient !== client) return;
     connectionState = "qr";
+    lastWaState = "QR";
     isInitializing = false;
+    connectingSince = 0;
+    reconnectAttempts = 0;
     try {
       latestQrDataUrl = await QRCode.toDataURL(qr, { margin: 2, width: 280 });
       logLine("QR Code ready.");
     } catch (_) {}
   });
 
-  waClient.on("authenticated", () => {
+  client.on("authenticated", () => {
+    if (waClient !== client) return;
     logLine("WhatsApp Web authenticated! Finalizing ready state...");
     connectionState = "connecting";
+    lastWaState = "AUTHENTICATED";
+    connectingSince = Date.now();
     latestQrDataUrl = null;
   });
 
-  waClient.on("ready", async () => {
+  client.on("auth_failure", (msg) => {
+    if (waClient !== client) return;
+    logLine(`Auth failure: ${msg}`);
     isInitializing = false;
+    connectionState = "disconnected";
+    lastWaState = "AUTH_FAILURE";
+    scheduleReconnect("auth_failure");
+  });
+
+  client.on("change_state", (state) => {
+    if (waClient !== client) return;
+    lastWaState = String(state || "UNKNOWN");
+    logLine(`WhatsApp state changed -> ${lastWaState}`);
+    if (["CONFLICT", "UNLAUNCHED", "TIMEOUT"].includes(lastWaState)) {
+      scheduleReconnect(`state_${lastWaState}`);
+    }
+  });
+
+  client.on("ready", async () => {
+    if (waClient !== client) return;
+    isInitializing = false;
+    connectingSince = 0;
     connectionState = "connected";
+    lastWaState = "CONNECTED";
+    lastHealthOkAt = Date.now();
+    consecutiveHealthFails = 0;
+    reconnectAttempts = 0;
     latestQrDataUrl = null;
-    const wid = waClient.info?.wid?._serialized || "";
-    const phone = waClient.info?.wid?.user || "";
+    const wid = client.info?.wid?._serialized || "";
+    const phone = client.info?.wid?.user || "";
     meInfo = {
       jid: wid,
       phone,
-      name: waClient.info?.pushname || "Magno",
+      name: client.info?.pushname || "Magno",
     };
     logLine(`READY & CONNECTED as ${JSON.stringify(meInfo)}`);
     refreshContactsList().catch(() => {});
   });
 
-  waClient.on("disconnected", async (reason) => {
+  client.on("disconnected", async (reason) => {
+    if (waClient !== client) return;
     logLine(`Disconnected: ${reason}`);
     isInitializing = false;
+    connectingSince = 0;
     connectionState = "disconnected";
+    lastWaState = `DISCONNECTED:${reason}`;
     latestQrDataUrl = null;
     meInfo = null;
-    try {
-      await waClient.destroy();
-    } catch (_) {}
-    waClient = null;
+    await destroyClientSafely();
+    if (!manualLogout && String(reason).toUpperCase() !== "LOGOUT") {
+      scheduleReconnect(`disconnected_${reason}`);
+    }
   });
 
   // Detect when Magno himself sends a message from his phone (Auto Human Takeover + #pausar/#ativar commands!)
-  waClient.on("message_create", async (msg) => {
+  client.on("message_create", async (msg) => {
     try {
+      if (waClient !== client) return;
       if (!msg || !msg.fromMe) return;
       const msgId = msg.id?._serialized || "";
       if (botSentIds.has(msgId)) return;
@@ -201,11 +334,11 @@ async function startWhatsApp() {
 
       // Filter ONLY exact echoes of the clone's own outgoing voice note or text message!
       if ((msgType === "ptt" || msgType === "audio") && isBotVoiceEcho(toJid)) {
-        if (msgId) botSentIds.add(msgId);
+        rememberBotSentId(msgId);
         return;
       }
       if (msgType === "chat" && isBotTextEcho(toJid, rawBody)) {
-        if (msgId) botSentIds.add(msgId);
+        rememberBotSentId(msgId);
         return;
       }
 
@@ -249,8 +382,9 @@ async function startWhatsApp() {
     } catch (_) {}
   });
 
-  waClient.on("message", async (msg) => {
+  client.on("message", async (msg) => {
     try {
+      if (waClient !== client) return;
       if (!msg || msg.fromMe || msg.isStatus) return;
       if (msg.type === "e2e_notification" || msg.type === "notification_template" || msg.type === "gp2") return;
       const fromJid = msg.from || "";
@@ -336,13 +470,82 @@ async function startWhatsApp() {
   });
 
   try {
-    await waClient.initialize();
+    await client.initialize();
   } catch (err) {
+    if (waClient !== client) return;
     isInitializing = false;
+    connectingSince = 0;
     connectionState = "disconnected";
+    lastWaState = "INIT_ERROR";
     logLine(`Initialize error: ${err.message}`);
+    await destroyClientSafely();
+    scheduleReconnect("init_error");
   }
 }
+
+// Background Watchdog: detects PC sleep/hibernation, frozen Chromium tabs, or silent WebSocket drops!
+setInterval(async () => {
+  const now = Date.now();
+  const elapsed = now - lastWatchdogTick;
+  lastWatchdogTick = now;
+
+  if (isShuttingDown || manualLogout || isRestarting) return;
+
+  const wokeFromSleep = elapsed > 120000;
+  if (wokeFromSleep) {
+    logLine(`Watchdog detected system sleep/stall (${Math.round(elapsed / 1000)}s gap) — verifying WhatsApp link...`);
+  }
+
+  // Case 1: Stuck in "connecting" for > 95 seconds
+  if ((isInitializing || connectionState === "connecting") && connectingSince > 0 && now - connectingSince > 95000) {
+    logLine("Watchdog: client stuck in connecting > 95s — restarting...");
+    await restartWhatsApp("stuck_connecting");
+    return;
+  }
+
+  // Case 2: Disconnected unexpectedly with a saved session -> auto-reconnect!
+  if (connectionState === "disconnected" && !isInitializing && hasSavedSession() && !reconnectTimer) {
+    scheduleReconnect("watchdog_disconnected");
+    return;
+  }
+
+  // Case 3: Claims "connected" -> actively probe Puppeteer page + WhatsApp Web connection state!
+  if (connectionState === "connected" && waClient) {
+    try {
+      const browserAlive = Boolean(waClient.pupBrowser && waClient.pupBrowser.isConnected());
+      const pageAlive = Boolean(waClient.pupPage && !waClient.pupPage.isClosed());
+      if (!browserAlive || !pageAlive) {
+        throw new Error(`chrome_dead(browser=${browserAlive},page=${pageAlive})`);
+      }
+      const state = await withTimeout(waClient.getState(), 10000, "getState");
+      lastWaState = String(state || "UNKNOWN");
+      if (state === "CONNECTED") {
+        // Also ping the page JS event loop & network status to ensure tab isn't frozen
+        const online = await withTimeout(
+          waClient.pupPage.evaluate(() => Boolean(navigator.onLine)),
+          5000,
+          "page.eval"
+        );
+        if (online) {
+          lastHealthOkAt = now;
+          consecutiveHealthFails = 0;
+          if (wokeFromSleep) {
+            logLine("Watchdog: post-sleep check OK (CONNECTED & online).");
+          }
+          return;
+        }
+        throw new Error("browser_offline");
+      }
+      throw new Error(`unexpected_state_${lastWaState}`);
+    } catch (err) {
+      consecutiveHealthFails += 1;
+      logLine(`Watchdog health fail #${consecutiveHealthFails}: ${err.message}`);
+      if (wokeFromSleep || consecutiveHealthFails >= 2) {
+        await restartWhatsApp(`watchdog_${err.message}`);
+      }
+    }
+  }
+}, 45000);
 
 // Express Local Control API
 const app = express();
@@ -351,6 +554,9 @@ app.use(express.json({ limit: "25mb" }));
 app.get("/status", (_req, res) => {
   res.json({
     state: connectionState,
+    waState: lastWaState,
+    lastHealthOkAt,
+    reconnectCount,
     qrDataUrl: latestQrDataUrl,
     me: meInfo,
     contactsCount: cachedContacts.length,
@@ -358,20 +564,33 @@ app.get("/status", (_req, res) => {
 });
 
 app.post("/connect", (_req, res) => {
+  manualLogout = false;
   startWhatsApp().catch((e) => logLine(`Connect error: ${e.message}`));
   res.json({ ok: true, state: connectionState });
 });
 
+app.post("/reconnect", (_req, res) => {
+  manualLogout = false;
+  restartWhatsApp("manual_api").catch((e) => logLine(`Reconnect error: ${e.message}`));
+  res.json({ ok: true, state: "connecting" });
+});
+
 app.post("/logout", async (_req, res) => {
+  manualLogout = true;
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
   try {
     if (waClient) {
-      await waClient.logout();
-      await waClient.destroy();
+      await withTimeout(waClient.logout(), 8000, "logout");
     }
   } catch (_) {}
-  waClient = null;
+  await destroyClientSafely();
   isInitializing = false;
+  connectingSince = 0;
   connectionState = "disconnected";
+  lastWaState = "LOGGED_OUT";
   latestQrDataUrl = null;
   meInfo = null;
   try {
@@ -431,13 +650,16 @@ app.post("/send-voice", async (req, res) => {
     const sent = await waClient.sendMessage(canonicalJid, media, {
       sendAudioAsVoice: true,
     });
-    if (sent?.id?._serialized) botSentIds.add(sent.id._serialized);
+    if (sent?.id?._serialized) rememberBotSentId(sent.id._serialized);
     if (sent?.to && !trackedJids.includes(sent.to)) trackedJids.push(sent.to);
 
     logLine(`VOICE NOTE SENT OK to ${canonicalJid} id=${sent?.id?._serialized || "ok"}`);
     res.json({ ok: true, id: sent?.id?._serialized || null });
   } catch (err) {
     logLine(`send-voice error: ${err.message}`);
+    if (/Session closed|Target closed|detached Frame|Execution context/i.test(err.message || "")) {
+      scheduleReconnect("send_voice_dead_session");
+    }
     res.status(500).json({ error: err.message });
   } finally {
     const exp = Date.now() + 4000;
@@ -469,13 +691,16 @@ app.post("/send-text", async (req, res) => {
 
     for (const tj of trackedJids) incMap(inFlightTextChats, tj, 1);
     const sent = await waClient.sendMessage(canonicalJid, text);
-    if (sent?.id?._serialized) botSentIds.add(sent.id._serialized);
+    if (sent?.id?._serialized) rememberBotSentId(sent.id._serialized);
     if (sent?.to && !trackedJids.includes(sent.to)) trackedJids.push(sent.to);
 
     logLine(`TEXT SENT OK to ${canonicalJid}`);
     res.json({ ok: true, id: sent?.id?._serialized || null });
   } catch (err) {
     logLine(`send-text error: ${err.message}`);
+    if (/Session closed|Target closed|detached Frame|Execution context/i.test(err.message || "")) {
+      scheduleReconnect("send_text_dead_session");
+    }
     res.status(500).json({ error: err.message });
   } finally {
     const exp = Date.now() + 4000;
@@ -487,20 +712,34 @@ app.post("/send-text", async (req, res) => {
 });
 
 async function gracefulExit() {
-  try {
-    if (waClient) await waClient.destroy();
-  } catch (_) {}
+  isShuttingDown = true;
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  await destroyClientSafely();
   process.exit(0);
 }
 process.on("SIGINT", gracefulExit);
 process.on("SIGTERM", gracefulExit);
+process.on("unhandledRejection", (reason) => {
+  const msg = reason?.message || String(reason || "");
+  logLine(`unhandledRejection: ${msg}`);
+  if (/Session closed|Target closed|detached Frame|Execution context|Protocol error/i.test(msg)) {
+    scheduleReconnect("unhandled_rejection");
+  }
+});
+process.on("uncaughtException", (err) => {
+  const msg = err?.message || String(err || "");
+  logLine(`uncaughtException: ${msg}`);
+  if (/Session closed|Target closed|detached Frame|Execution context|Protocol error/i.test(msg)) {
+    scheduleReconnect("uncaught_exception");
+  }
+});
 
 app.post("/shutdown", async (_req, res) => {
   res.json({ ok: true });
-  try {
-    if (waClient) await waClient.destroy();
-  } catch (_) {}
-  process.exit(0);
+  await gracefulExit();
 });
 
 const server = app.listen(BRIDGE_PORT, "127.0.0.1", () => {
