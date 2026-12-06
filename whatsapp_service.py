@@ -39,28 +39,95 @@ def wa_log(msg: str) -> None:
         pass
 
 
+# Layer 2 deterministic anti-bot / URA patterns (zero Gemini API cost)
+_BOT_PHRASE_RX = re.compile(
+    r"|".join(
+        [
+            r"\bassistente\s+virtual\b",
+            r"\batendente\s+virtual\b",
+            r"\batendimento\s+autom[aá]tico\b",
+            r"\bmensagem\s+autom[aá]tica\b",
+            r"\benvio\s+autom[aá]tico\b",
+            r"\bdisparo\s+autom[aá]tico\b",
+            r"\bn[aã]o\s+responda\s+(esta|essa)\s+mensagem\b",
+            r"\b(este|esse)\s+[eé]\s+(o\s+)?(nosso\s+)?canal\s+oficial\b",
+            r"\bc[oó]digo\s+de\s+verifica[cç][aã]o\b",
+            r"\bseu\s+c[oó]digo\s+(de\s+acesso\s+)?[eé]\b",
+            r"\bdigite\s+(a\s+op[cç][aã]o|o\s+n[uú]mero|transcrever\s+[aá]udio)\b",
+            r"\btransforme\s+o\s+seu\s+[aá]udio\s+em\s+texto\b",
+            r"\bvoltar\s+ao\s+in[ií]cio\b",
+            r"\bmenu\s+(principal|anterior)\b",
+            r"\bfalar\s+com\s+(um\s+)?(atendente|especialista|humano)\b",
+            r"\bencerrar\s+(o\s+)?atendimento\b",
+            r"\bprotocolo\s+de\s+atendimento\b",
+            r"\bn[uú]mero\s+de\s+protocolo\b",
+            r"\bclique\s+em\s+pagamento\s+via\s+pix\b",
+            r"\bprimeiros\s+d[ií]gitos\s+do\s+seu\s+cpf\b",
+            r"\bpara\s+(sair|cancelar|descadastrar),?\s+digite\b",
+            r"\bopt[-\s]?out\b",
+            r"\bclone\s+digital\s+d[eo]\b",
+        ]
+    ),
+    re.IGNORECASE,
+)
+_URA_MENU_OPTION_RX = re.compile(r"(?:^|\n|\s)(?:\[?[1-9]\]?\s*[-.)]|(?:[1-9]\ufe0f?\u20e3))\s*[A-Za-zÀ-ÿ]")
+
+
+def detect_automated_bot_text(text: str) -> Optional[str]:
+    """Returns a short reason string if text looks unmistakably like an automated bot/URA/invoice blast."""
+    t = (text or "").strip()
+    if not t:
+        return None
+    m = _BOT_PHRASE_RX.search(t)
+    if m:
+        return f"bot_phrase:{m.group(0)[:32].lower()}"
+    # Numbered URA menus with 3+ options (e.g., "1- Claro Móvel, 2- Claro Tv, 3- ...")
+    if len(_URA_MENU_OPTION_RX.findall(t)) >= 3:
+        return "bot_ura_menu"
+    # Automated invoice / boleto blast
+    low = t.lower()
+    if any(k in low for k in ("fatura", "boleto")) and "vencimento" in low and any(
+        k in low for k in ("r$", "código de barras", "codigo de barras", "pix copia e cola", "copie o código")
+    ):
+        return "bot_invoice_blast"
+    return None
+
+
 class WhatsAppDecision(BaseModel):
     contact_transcript: str = Field(
         description="O que o contato disse (se enviou áudio, transcreva fielmente em português)."
     )
+    is_automated_bot: bool = Field(
+        default=False,
+        description=(
+            "True se o remetente for um assistente virtual, URA, menu de opções, bot de empresa/operadora/banco, "
+            "notificação automática, cobrança/fatura disparada por sistema, código OTP ou outro clone de IA. "
+            "Quando True, SEMPRE defina should_reply_audio=False!"
+        ),
+    )
     should_reply_audio: bool = Field(
         description=(
-            "True na grande maioria dos casos (saudação, pergunta, conversa, recado). "
-            "False APENAS quando a conversa já terminou e o contato mandou só um encerramento curto ('valeu', 'obrigado', 'ok', '👍') para não gerar loop."
+            "True para conversas reais com humanos (saudação, pergunta, conversa, recado). "
+            "False quando is_automated_bot=True OU quando a conversa já terminou e o contato mandou só um encerramento curto ('valeu', 'obrigado', 'ok', '👍') para não gerar loop."
         )
     )
     reply_text: str = Field(
+        default="",
         description=(
             "Fala natural em português carioca (curta, estilo áudio real de WhatsApp, sem markdown e sem emojis). "
+            "Deixe vazio ('') quando should_reply_audio=False! "
             "Na primeira mensagem: se apresenta como o clone digital do Magno. Nas seguintes: RESPONDE de verdade ao que foi dito/perguntado, continuando a conversa."
-        )
+        ),
     )
     has_recado: bool = Field(
-        description="True se o contato deixou um recado, pedido, assunto específico ou informação importante para avisar ao Magno."
+        description=(
+            "True se o contato deixou um recado, pedido, pergunta que só o Magno responde ou aviso importante NOVO "
+            "(False se a pessoa mandou apenas 'oi'/'tudo bem' ou um agradecimento final 'ok'/'obrigado' sem informação nova)."
+        )
     )
     recado_summary: str = Field(
         default="",
-        description="Resumo claro e direto do recado/assunto deixado para o Magno (vazio se a pessoa só disse 'oi'/'tudo bem' ainda sem dizer o assunto).",
+        description="Resumo claro e direto do recado/assunto NOVO deixado para o Magno (vazio se não houver assunto novo).",
     )
 
 
@@ -138,6 +205,10 @@ class WhatsAppManager:
         self.contact_last_ts: dict[str, float] = {}
         # Contacts where Magno manually replied on his phone -> pause clone for 2 hours!
         self.human_takeover_until: dict[str, float] = {}
+        # Contacts identified as automated bots / URA / invoice blasts -> mute for 24 hours!
+        self.bot_muted_until: dict[str, float] = {}
+        # Anti-loop reply timestamps per contact
+        self.reply_timestamps: dict[str, list[float]] = {}
         self.pending_batches: dict[str, list[dict[str, Any]]] = {}
         self.debounce_timers: dict[str, threading.Timer] = {}
         # Per-contact lock so replies go out in order (never two at once for the same chat)
@@ -340,14 +411,17 @@ class WhatsAppManager:
             elif cmd in ("#ativar", "#ligar", "#on"):
                 self.save_config({"enabled": True})
                 self.human_takeover_until.clear()
+                self.bot_muted_until.clear()
                 reply_msg = "🟢 *Clone Reativado!* Já estou atendendo seus contatos novamente."
             elif cmd == "#status":
                 ativos = sum(1 for exp in self.human_takeover_until.values() if exp > time.time())
+                bots = sum(1 for exp in self.bot_muted_until.values() if exp > time.time())
                 estado = "🟢 ATIVO" if self.config.get("enabled") else "⏸️ PAUSADO"
                 reply_msg = (
                     f"📊 *Status do seu Clone Digital*\n"
                     f"• Atendimento: {estado}\n"
                     f"• Conversas assumidas por você: {ativos}\n"
+                    f"• Bots/empresas silenciados (24h): {bots}\n"
                     f"• Recados anotados: {len(self.recados)}"
                 )
             if reply_msg and me_jid:
@@ -377,44 +451,99 @@ class WhatsAppManager:
 
         if action == "release_chat" and target_jid:
             self.human_takeover_until.pop(target_jid, None)
+            self.bot_muted_until.pop(target_jid, None)
             return {"ok": True, "released": target_jid}
 
         return {"ok": False}
 
     # --------- Incoming Webhook & Auto-Attendant ---------
-    def _contact_block_reason(self, jid: str, phone: str) -> Optional[str]:
+    def _contact_block_reason(
+        self, jid: str, phone: str, is_my_contact: Optional[bool] = None
+    ) -> Optional[str]:
         if not self.config.get("enabled", False):
             return "disabled"
 
         norm_jid = jid.strip()
-        takeover_exp = self.human_takeover_until.get(norm_jid, 0.0)
-        if takeover_exp > time.time():
+        now = time.time()
+        if self.human_takeover_until.get(norm_jid, 0.0) > now:
             return "human_takeover"
+        if self.bot_muted_until.get(norm_jid, 0.0) > now:
+            return "bot_muted_24h"
         blocked = set(self.config.get("blocked_jids", []))
         if norm_jid in blocked or (phone and any(phone in b for b in blocked)):
             return "blocked"
 
         mode = self.config.get("filter_mode", "all_private")
+        if mode == "contacts_only" and is_my_contact is False:
+            return "not_in_contacts"
         if mode == "allowlist":
             allowed = set(self.config.get("allowed_jids", []))
             if not (norm_jid in allowed or (phone and any(phone in a for a in allowed))):
                 return "not_in_allowlist"
         return None
 
-    def _is_contact_allowed(self, jid: str, phone: str) -> bool:
-        return self._contact_block_reason(jid, phone) is None
+    def _is_contact_allowed(
+        self, jid: str, phone: str, is_my_contact: Optional[bool] = None
+    ) -> bool:
+        return self._contact_block_reason(jid, phone, is_my_contact=is_my_contact) is None
+
+    def _mute_bot_chat(self, jid: str, name: str, reason: str, duration_s: float = 86400.0) -> None:
+        self.bot_muted_until[jid] = time.time() + duration_s
+        with self._lock:
+            self.pending_batches.pop(jid, None)
+            t = self.debounce_timers.pop(jid, None)
+            if t:
+                t.cancel()
+        wa_log(f"Anti-bot silenciou {name} ({jid}) por {int(duration_s/3600)}h — motivo: {reason}")
+
+    def _check_anti_loop_limit(self, jid: str, name: str, is_my_contact: bool) -> Optional[str]:
+        now = time.time()
+        window_s = 300.0 if is_my_contact else 600.0
+        max_replies = 12 if is_my_contact else 3
+        recent = [ts for ts in self.reply_timestamps.get(jid, []) if now - ts <= window_s]
+        self.reply_timestamps[jid] = recent
+        if len(recent) >= max_replies:
+            if is_my_contact:
+                self._mute_bot_chat(jid, name, f"loop_guard_saved({len(recent)}/5min)", duration_s=1800.0)
+                return "loop_guard_saved"
+            self._mute_bot_chat(jid, name, f"loop_guard_unknown({len(recent)}/10min)", duration_s=7200.0)
+            return "loop_guard_unknown"
+        return None
 
     def handle_incoming_webhook(self, event: dict[str, Any]) -> dict[str, Any]:
         jid = event.get("jid", "")
         phone = event.get("phone", "")
         name = event.get("name") or phone or jid
         kind = event.get("kind", "text")
+        is_my_contact = event.get("isMyContact")
+        is_my_contact_bool = True if is_my_contact is None else bool(is_my_contact)
         if not jid:
             return {"queued": False, "reason": "missing_jid"}
-        reason = self._contact_block_reason(jid, phone)
+
+        # Layer 1 backup guard in Python (official verified or unsaved Business)
+        if event.get("isOfficialVerified"):
+            self._mute_bot_chat(jid, name, "official_verified")
+            return {"queued": False, "reason": "official_verified"}
+        if event.get("isBusiness") and is_my_contact is False:
+            self._mute_bot_chat(jid, name, "unsaved_business")
+            return {"queued": False, "reason": "unsaved_business"}
+
+        reason = self._contact_block_reason(jid, phone, is_my_contact=is_my_contact)
         if reason:
             wa_log(f"Mensagem ({kind}) de {name} ignorada: {reason}")
             return {"queued": False, "reason": reason}
+
+        # Layer 2 deterministic anti-bot / URA text detection (zero API cost!)
+        if kind == "text":
+            bot_reason = detect_automated_bot_text(event.get("text", ""))
+            if bot_reason:
+                self._mute_bot_chat(jid, name, bot_reason)
+                return {"queued": False, "reason": bot_reason}
+
+        # Layer 4 anti-loop circuit breaker
+        loop_reason = self._check_anti_loop_limit(jid, name, is_my_contact_bool)
+        if loop_reason:
+            return {"queued": False, "reason": loop_reason}
 
         # Audio messages don't need a long multi-bubble merge wait -> respond snappily!
         delay_s = 1.2 if kind == "audio" else 2.2
@@ -428,7 +557,7 @@ class WhatsAppManager:
             self.debounce_timers[jid] = timer
             timer.start()
 
-        wa_log(f"Recebido ({kind}) de {name} — aguardando {delay_s:.1f}s")
+        wa_log(f"Recebido ({kind}) de {name} (agenda={is_my_contact_bool}) — aguardando {delay_s:.1f}s")
         return {"queued": True}
 
     def _extract_spoken_name(self, raw_name: str, phone: str) -> str:
@@ -518,8 +647,9 @@ class WhatsAppManager:
         spoken_first_name = self._extract_spoken_name(raw_name, phone)
         contact_label = raw_name if raw_name and raw_name != "Contato" else (f"+{phone}" if phone else jid)
 
-        # Immediately show "gravando áudio..." on WhatsApp so the contact knows the clone is alive!
-        threading.Thread(target=self._send_recording_state, args=(jid,), daemon=True).start()
+        # Immediately show "gravando áudio..." for saved contacts; for unsaved numbers wait until AI confirms it's not a bot!
+        if batch[-1].get("isMyContact") is not False:
+            threading.Thread(target=self._send_recording_state, args=(jid,), daemon=True).start()
 
         try:
             t0 = time.perf_counter()
@@ -529,7 +659,7 @@ class WhatsAppManager:
             decision = ai_future.result(timeout=28.0)
             wa_log(
                 f"IA respondeu {contact_label} em {int((time.perf_counter()-t0)*1000)} ms "
-                f"(audio={decision.should_reply_audio}, recado={decision.has_recado})"
+                f"(audio={decision.should_reply_audio}, recado={decision.has_recado}, bot={decision.is_automated_bot})"
             )
         except FuturesTimeout:
             wa_log(f"Timeout IA (>28s) para {contact_label} — liberando trava para próximas mensagens.")
@@ -546,16 +676,26 @@ class WhatsAppManager:
             wa_log(f"Resposta cancelada para {contact_label}: Magno assumiu a conversa.")
             return
 
+        # Layer 3 AI anti-bot: hard-enforce silence & mute chat for 24h!
+        if decision.is_automated_bot:
+            decision.should_reply_audio = False
+            decision.reply_text = ""
+            self._mute_bot_chat(jid, contact_label, "ai_detected_bot", duration_s=86400.0)
+
         # 1. Send voice note FIRST to the contact so nothing delays the audio reply!
+        sent_audio = False
         if decision.should_reply_audio and decision.reply_text.strip():
             try:
                 self._send_voice_reply(jid, decision.reply_text)
+                sent_audio = True
+                self.reply_timestamps.setdefault(jid, []).append(time.time())
             except Exception as exc:
                 wa_log(f"Erro ao enviar áudio PTT para {jid}: {exc}")
         wa_log(f"Ciclo completo para {contact_label}: {int((time.perf_counter()-t_start)*1000)} ms")
 
         # 2. Save recado / contact ping and send summary note to Magno's own chat
         contact_name = contact_label
+        recorded_reply = decision.reply_text.strip() if sent_audio else ""
         if decision.has_recado and decision.recado_summary.strip():
             recado_item = {
                 "id": f"rec_{int(time.time()*1000)}",
@@ -565,12 +705,14 @@ class WhatsAppManager:
                 "contact_name": contact_name,
                 "summary": decision.recado_summary.strip(),
                 "transcript": decision.contact_transcript.strip(),
-                "clone_reply": decision.reply_text.strip(),
+                "clone_reply": recorded_reply,
+                "replied_audio": sent_audio,
+                "is_bot": bool(decision.is_automated_bot),
             }
             self.recados.insert(0, recado_item)
             self._save_recados()
             self._notify_magno_self(recado_item)
-        elif len(self.contact_histories.get(jid, [])) == 1:
+        elif sent_audio and len(self.contact_histories.get(jid, [])) == 1:
             ping_item = {
                 "id": f"rec_{int(time.time()*1000)}",
                 "timestamp": datetime.now().strftime("%d/%m/%Y %H:%M"),
@@ -579,7 +721,9 @@ class WhatsAppManager:
                 "contact_name": contact_name,
                 "summary": f"{contact_name} entrou em contato no WhatsApp.",
                 "transcript": decision.contact_transcript.strip(),
-                "clone_reply": decision.reply_text.strip(),
+                "clone_reply": recorded_reply,
+                "replied_audio": True,
+                "is_bot": False,
             }
             self.recados.insert(0, ping_item)
             self._save_recados()
@@ -672,9 +816,13 @@ class WhatsAppManager:
             "Se pedirem algo sensível, recuse com simpatia dizendo que por segurança você não compartilha dados privados. "
             "E NUNCA invente fatos sobre a agenda ou vida atual do Magno (ex.: 'onde ele está agora', 'vai trabalhar amanhã') "
             "que não estejam abaixo: diga com naturalidade que isso você vai confirmar com ele e anote como recado (`has_recado=True`), mantendo o papo vivo.\n"
-            "8) Quando a pessoa deixar um recado, pedido ou pergunta que só o Magno pode responder, preencha `has_recado=True` e `recado_summary`.\n"
-            "9) Só defina `should_reply_audio=False` quando a conversa claramente acabou e a pessoa mandou apenas um encerramento seco sem pergunta "
-            "('valeu', 'obrigado', 'ok', 'tchau', '👍'). Se houver QUALQUER pergunta, comentário ou assunto novo, SEMPRE responda (`should_reply_audio=True`).\n"
+            "8) DETECÇÃO OBRIGATÓRIA DE ROBÔ / EMPRESA AUTOMÁTICA (ZERO LOOP): Se o remetente for um assistente virtual, URA, "
+            "menu numerado de opções, notificação automática de banco/operadora/loja/entrega, fatura/boleto, código de verificação, "
+            "promoção/spam ou outro clone de IA, defina OBRIGATORIAMENTE `is_automated_bot=True`, `should_reply_audio=False` e `reply_text=''`. "
+            "NUNCA envie áudio respondendo a um robô! Se for um aviso útil (como fatura ou entrega), apenas preencha `has_recado=True` e `recado_summary`.\n"
+            "9) Quando um humano deixar um recado, pedido ou pergunta NOVA que só o Magno pode responder, preencha `has_recado=True` e `recado_summary`. "
+            "Se a pessoa mandou apenas um encerramento curto ('valeu', 'obrigado', 'ok', 'tchau', '👍') sem assunto novo, defina `should_reply_audio=False`, "
+            "`reply_text=''` e `has_recado=False` (não repita recados antigos!). Se houver QUALQUER pergunta ou assunto novo de humano, responda (`should_reply_audio=True`).\n"
             "10) Mantenha o `reply_text` fluido e direto (1 a 3 frases curtas, ~5 a 14 segundos de áudio); só alongue se pedirem explicação detalhada.\n\n"
             f"=== DNA DE FALA ===\n{dna}\n\n"
             f"=== MEMÓRIAS RECENTES SEGURAS ===\n{living_mem[:1800]}\n\n"

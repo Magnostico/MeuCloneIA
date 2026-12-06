@@ -923,7 +923,8 @@
           <div class="field" style="margin-top:6px;">
             <label>Quem o Clone deve responder quando estiver ATIVO?</label>
             <select id="waFilterMode">
-              <option value="all_private">🌐 Todos os contatos privados (grupos e status são sempre ignorados)</option>
+              <option value="all_private">🌐 Todos os contatos privados (bots, empresas verificadas e grupos são bloqueados)</option>
+              <option value="contacts_only">📒 Apenas contatos salvos na minha agenda (ignora desconhecidos e empresas)</option>
               <option value="allowlist">🎯 Apenas os contatos marcados na aba "Contatos" (ótimo para testar antes)</option>
             </select>
           </div>
@@ -2098,6 +2099,7 @@
     });
 
     document.getElementById("btnWaLogout").addEventListener("click", async () => {
+      if (!confirm("Deseja realmente desconectar o WhatsApp? Será preciso escanear o QR Code novamente.")) return;
       await fetch("/api/whatsapp/logout", { method: "POST" });
       await refreshWaStatus(true);
     });
@@ -2138,7 +2140,11 @@
           </div>
           <div style="color:#5eead4;font-size:0.88rem;font-weight:600;">📌 ${escapeHtml(item.summary)}</div>
           <div style="font-size:0.8rem;color:var(--text);">💬 Contato disse: <em>"${escapeHtml(item.transcript)}"</em></div>
-          <div style="font-size:0.77rem;color:var(--muted);">🗣️ Clone respondeu em áudio: "${escapeHtml(item.clone_reply)}"</div>
+          <div style="font-size:0.77rem;color:var(--muted);">${
+            (item.replied_audio === false || !item.clone_reply)
+              ? (item.is_bot ? '🤖 Bot/aviso automático silenciado (sem áudio enviado)' : '🔇 Sem áudio enviado (encerramento da conversa)')
+              : `🗣️ Clone respondeu em áudio: "${escapeHtml(item.clone_reply)}"`
+          }</div>
         </div>
       `).join("");
     }

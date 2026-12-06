@@ -440,7 +440,60 @@ async function startWhatsApp() {
         msg._data?.notifyName ||
         "";
 
-      logLine(`Incoming WhatsApp message from ${fromJid} (${displayName}): type=${msg.type}`);
+      const isMyContact = Boolean(contact?.isMyContact);
+      const isEnterprise = Boolean(contact?.isEnterprise);
+      const isBusiness = Boolean(contact?.isBusiness || isEnterprise);
+      const verifiedLevel = Number(contact?.verifiedLevel || msg._data?.verifiedLevel || 0);
+      const isOfficialVerified = Boolean(isEnterprise || verifiedLevel >= 2);
+      const interactiveTypes = new Set([
+        "buttons",
+        "list",
+        "template_button_reply",
+        "buttons_response",
+        "list_response",
+        "interactive",
+        "native_flow",
+        "hsm",
+        "product",
+        "order",
+        "call_log",
+        "ciphertext",
+        "revoked",
+      ]);
+      const hasBotInteractive = Boolean(
+        interactiveTypes.has(msg.type) ||
+          (Array.isArray(msg.dynamicReplyButtons) && msg.dynamicReplyButtons.length > 0) ||
+          msg._data?.isDynamicReplyButtonsMsg ||
+          (Array.isArray(msg._data?.hydratedButtons) && msg._data.hydratedButtons.length > 0) ||
+          msg._data?.interactiveHeader ||
+          (Array.isArray(msg._data?.interactiveAnnotations) && msg._data.interactiveAnnotations.length > 0) ||
+          msg._data?.list ||
+          msg._data?.templateId
+      );
+
+      logLine(
+        `Incoming WhatsApp message from ${fromJid} (${displayName}): type=${msg.type} ` +
+          `saved=${isMyContact} biz=${isBusiness} verified=${isOfficialVerified} interactive=${hasBotInteractive}`
+      );
+
+      // Layer 1 anti-bot (zero API cost): block verified official accounts, interactive bot menus/buttons,
+      // unsaved Business accounts, and unsaved document blasts (invoices/boletos).
+      if (isOfficialVerified) {
+        logLine(`Anti-bot skipped verified/enterprise account ${fromJid} (${displayName})`);
+        return;
+      }
+      if (hasBotInteractive) {
+        logLine(`Anti-bot skipped interactive/button/list message from ${fromJid} (${displayName}): type=${msg.type}`);
+        return;
+      }
+      if (isBusiness && !isMyContact) {
+        logLine(`Anti-bot skipped unsaved Business account ${fromJid} (${displayName})`);
+        return;
+      }
+      if (msg.type === "document" && !isMyContact) {
+        logLine(`Anti-bot skipped unsaved document/invoice from ${fromJid} (${displayName})`);
+        return;
+      }
 
       if (msg.hasMedia && (msg.type === "ptt" || msg.type === "audio")) {
         let media = null;
@@ -460,6 +513,10 @@ async function startWhatsApp() {
               jid: fromJid,
               phone,
               name: displayName,
+              isMyContact,
+              isBusiness,
+              isOfficialVerified,
+              msgType: msg.type,
               kind: "audio",
               mimeType: media.mimetype || "audio/ogg",
               audioBase64: media.data,
@@ -482,6 +539,10 @@ async function startWhatsApp() {
             jid: fromJid,
             phone,
             name: displayName,
+            isMyContact,
+            isBusiness,
+            isOfficialVerified,
+            msgType: msg.type,
             kind: "text",
             text: msg.body.trim(),
             timestamp: msg.timestamp || Math.floor(Date.now() / 1000),
