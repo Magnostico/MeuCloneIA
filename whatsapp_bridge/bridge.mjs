@@ -1,3 +1,4 @@
+import { execFileSync } from "child_process";
 import express from "express";
 import fs from "fs";
 import path from "path";
@@ -78,19 +79,45 @@ function hasSavedSession() {
   return fs.existsSync(path.join(AUTH_DIR, "session"));
 }
 
+function killOrphanProfileChrome(pid = null) {
+  if (process.platform === "win32") {
+    if (pid) {
+      try {
+        execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", timeout: 5000 });
+      } catch (_) {}
+    }
+    try {
+      // Kill ONLY headless Chrome processes bound to this app's wwebjs_auth profile (never user's Chrome!)
+      const psCmd =
+        "Get-CimInstance Win32_Process -Filter \"Name='chrome.exe'\" | " +
+        "Where-Object { $_.CommandLine -like '*wwebjs_auth*' } | " +
+        "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }";
+      execFileSync("powershell", ["-NoProfile", "-Command", psCmd], { stdio: "ignore", timeout: 8000 });
+    } catch (_) {}
+  } else if (pid) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch (_) {}
+  }
+}
+
 async function destroyClientSafely() {
   const client = waClient;
   waClient = null;
-  if (!client) return;
-  try {
-    await withTimeout(client.destroy(), 10000, "client.destroy");
-  } catch (err) {
-    logLine(`destroyClientSafely warning: ${err.message}`);
+  let browserPid = null;
+  if (client) {
     try {
-      const proc = client.pupBrowser?.process?.();
-      if (proc && !proc.killed) proc.kill("SIGKILL");
+      browserPid = client.pupBrowser?.process?.()?.pid || null;
     } catch (_) {}
+    try {
+      await withTimeout(client.destroy(), 10000, "client.destroy");
+    } catch (err) {
+      logLine(`destroyClientSafely warning: ${err.message}`);
+    }
   }
+  // Ensure no child chrome.exe remains holding wwebjs_auth/session locked on Windows
+  killOrphanProfileChrome(browserPid);
+  cleanStaleChromeLocks();
 }
 
 function scheduleReconnect(reason) {
@@ -119,6 +146,7 @@ async function restartWhatsApp(reason) {
     meInfo = null;
     consecutiveHealthFails = 0;
     await destroyClientSafely();
+    cleanStaleChromeLocks();
     await new Promise((r) => setTimeout(r, 1500));
   } finally {
     isRestarting = false;
@@ -478,7 +506,11 @@ async function startWhatsApp() {
     connectionState = "disconnected";
     lastWaState = "INIT_ERROR";
     logLine(`Initialize error: ${err.message}`);
+    if (/already running/i.test(err.message || "")) {
+      logLine("Detected locked wwebjs_auth Chrome profile — killing orphan profile Chrome processes...");
+    }
     await destroyClientSafely();
+    cleanStaleChromeLocks();
     scheduleReconnect("init_error");
   }
 }
