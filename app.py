@@ -1,6 +1,8 @@
 import base64
 from contextlib import asynccontextmanager
+import ctypes
 import json
+import sys
 import time
 from pathlib import Path
 from typing import Any, Iterator, Optional
@@ -24,11 +26,26 @@ service = VoiceCloneService()
 wa_manager = WhatsAppManager(service)
 
 
+def _set_windows_keep_awake(enable: bool) -> None:
+    """Impede o Windows de suspender por ociosidade enquanto o servidor estiver rodando (a tela apaga normal)."""
+    if sys.platform != "win32":
+        return
+    try:
+        es_continuous = 0x80000000
+        es_system_required = 0x00000001
+        flags = (es_continuous | es_system_required) if enable else es_continuous
+        ctypes.windll.kernel32.SetThreadExecutionState(flags)
+    except Exception:
+        pass
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    _set_windows_keep_awake(True)
     wa_manager.ensure_bridge_running()
     yield
     wa_manager.stop_bridge()
+    _set_windows_keep_awake(False)
 
 
 app = FastAPI(title="Clone Digital do Magno", lifespan=lifespan)
